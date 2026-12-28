@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: fsu-luogu-oj
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PUBLIC_MODE
+        value: "1"

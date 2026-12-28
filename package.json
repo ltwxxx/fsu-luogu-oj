@@ -1,0 +1,12 @@
+{
+  "name": "fsu-luogu-oj",
+  "version": "1.0.0",
+  "description": "佛山大学考研复试机试模拟练习平台（仿洛谷入门题库 Online Judge）",
+  "private": true,
+  "scripts": {
+    "build:runner": "gcc -O2 judge/runner.c -o judge/runner",
+    "build:bank": "node scripts/generate_bank.js",
+    "verify:bank": "node scripts/verify_bank.js",
+    "start": "node server/index.js"
+  }
+}

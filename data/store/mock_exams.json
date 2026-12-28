@@ -1,0 +1,46 @@
+[
+  {
+    "id": "mock-1",
+    "title": "佛山大学复试机试模拟卷一（顺序与分支基础）",
+    "durationMinutes": 90,
+    "mode": "IOI",
+    "difficulty": "入门",
+    "description": "重点考查浮点精度输出、几何面积计算、分支条件判定与简单计算器实现。",
+    "problemIds": [
+      "B2014",
+      "B2031",
+      "B2048",
+      "B2052"
+    ]
+  },
+  {
+    "id": "mock-2",
+    "title": "佛山大学复试机试模拟卷二（循环、数论与素数）",
+    "durationMinutes": 120,
+    "mode": "IOI",
+    "difficulty": "入门",
+    "description": "模拟复试常见循环与数论题型，涵盖斐波那契、角谷猜想、质因数分解与第 n 小质数。",
+    "problemIds": [
+      "B2056",
+      "B2064",
+      "B2077",
+      "B2084",
+      "B2085"
+    ]
+  },
+  {
+    "id": "mock-3",
+    "title": "佛山大学复试机试模拟卷三（数组、去重与矩阵）",
+    "durationMinutes": 120,
+    "mode": "IOI",
+    "difficulty": "普及−",
+    "description": "重点检验数组逆序、统计误差、去重以及二维矩阵交换行与对角线定位等综合编码能力。",
+    "problemIds": [
+      "B2089",
+      "B2095",
+      "B2098",
+      "B2099",
+      "B2100"
+    ]
+  }
+]

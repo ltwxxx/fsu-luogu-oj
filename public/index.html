@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>佛山大学复试机试模拟平台 · 洛谷入门题库 OJ</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Luogu-style fixed icon rail -->
+    <aside class="lg-sidebar" aria-label="主导航">
+      <div class="lg-logo" id="nav-logo" title="佛山大学复试机试 · 仿洛谷 OJ">
+        <span class="lg-logo-mark">FSU</span>
+        <span class="lg-logo-sub">OJ</span>
+      </div>
+      <nav class="lg-nav">
+        <button class="lg-nav-item active" data-route="problems" title="题库 (B2001–B2100)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>题库</span>
+        </button>
+        <button class="lg-nav-item" data-route="training" title="入门题单与佛大高频">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>题单</span>
+        </button>
+        <button class="lg-nav-item" data-route="contests" title="佛山大学复试限时模拟赛">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+          <span>模拟赛</span>
+        </button>
+        <button class="lg-nav-item" data-route="ide" title="在线 IDE 自由编程">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>IDE</span>
+        </button>
+        <button class="lg-nav-item" data-route="records" title="评测记录">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>记录</span>
+        </button>
+        <button class="lg-nav-item" data-route="manage" title="添加/导入自定义题目">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+          <span>加题</span>
+        </button>
+      </nav>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="lg-main-col">
+      <!-- Top Bar -->
+      <header class="lg-topbar">
+        <div class="topbar-left">
+          <span class="site-brand">佛山大学复试机试模拟系统</span>
+          <span class="site-sub-badge">洛谷入门题库 B2001–B2100</span>
+        </div>
+        <div class="topbar-center">
+          <form id="quick-jump-form" class="quick-jump-form">
+            <input id="quick-jump-input" type="text" placeholder="输入题号快速跳转，如 B2001 / B2053..." autocomplete="off" />
+            <button type="submit">跳转</button>
+          </form>
+        </div>
+        <div class="topbar-right">
+          <div id="topbar-progress" class="topbar-pill pill-green" title="当前已通过题数">已 AC 0 / 100</div>
+          <div id="topbar-langs" class="topbar-pill pill-blue" title="点击查看本地编译器状态">本地评测就绪</div>
+        </div>
+      </header>
+
+      <!-- Sticky active mock exam bar (hidden unless an exam is running) -->
+      <div id="active-mock-bar" class="mock-banner hidden"></div>
+
+      <!-- Dynamic SPA View Container -->
+      <main id="view-root" class="view-root"></main>
+
+      <footer class="lg-footer">
+        <span>佛山大学研究生复试机试本地模拟练习平台 · 仿洛谷评测界面与交互</span>
+        <span>支持 C / C++14 / C++17 / C++20 (O2) / Python 3 / JavaScript 本地实时编译评测</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

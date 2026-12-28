@@ -5,6 +5,7 @@
   const state = {
     bootstrap: null,
     problems: [],
+    problemCache: new Map(),
     filters: {
       listId: 'all',
       difficulty: 'all',
@@ -279,29 +280,151 @@
   }
 
   function draftKey(pid, lang) {
-    return `fsu_oj_draft_${pid}_${lang}`;
+    const u = state.bootstrap?.currentUser?.username || 'guest';
+    return `fsu_oj_draft_${u}_${pid}_${lang}`;
+  }
+
+  // ==================== Auth Modal Controller ====================
+  let authMode = 'login';
+  let onAuthSuccessCallback = null;
+
+  function openAuthModal(defaultMode = 'login', onSuccess = null) {
+    authMode = defaultMode;
+    onAuthSuccessCallback = onSuccess;
+    const backdrop = document.getElementById('auth-modal-backdrop');
+    const errEl = document.getElementById('auth-error');
+    errEl.classList.add('hidden');
+    errEl.textContent = '';
+    backdrop.classList.remove('hidden');
+    syncAuthTabs();
+    document.getElementById('auth-username').focus();
+  }
+
+  function closeAuthModal() {
+    document.getElementById('auth-modal-backdrop').classList.add('hidden');
+    onAuthSuccessCallback = null;
+  }
+
+  function syncAuthTabs() {
+    const isReg = authMode === 'register';
+    document.getElementById('auth-tab-login').classList.toggle('active', !isReg);
+    document.getElementById('auth-tab-register').classList.toggle('active', isReg);
+    document.getElementById('auth-nick-wrap').classList.toggle('hidden', !isReg);
+    document.getElementById('auth-submit-btn').textContent = isReg ? '注册并登录' : '立即登录';
+    document.getElementById('auth-modal-title').textContent = isReg
+      ? '注册新账号 · 佛山大学复试机试平台'
+      : '账号登录 · 佛山大学复试机试平台';
+  }
+
+  function initAuthModal() {
+    document.getElementById('auth-modal-close').onclick = closeAuthModal;
+    document.getElementById('auth-modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'auth-modal-backdrop') closeAuthModal();
+    });
+    document.getElementById('auth-tab-login').onclick = () => {
+      authMode = 'login';
+      syncAuthTabs();
+    };
+    document.getElementById('auth-tab-register').onclick = () => {
+      authMode = 'register';
+      syncAuthTabs();
+    };
+    document.getElementById('auth-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('auth-error');
+      const btn = document.getElementById('auth-submit-btn');
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      try {
+        const username = document.getElementById('auth-username').value.trim();
+        const nickname = document.getElementById('auth-nickname').value.trim();
+        const password = document.getElementById('auth-password').value;
+        const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+        const res = await api(endpoint, {
+          method: 'POST',
+          body: JSON.stringify(authMode === 'register' ? { username, nickname, password } : { username, password })
+        });
+        document.getElementById('auth-password').value = '';
+        state.problemCache.clear();
+        state.activeMockSession = null;
+        localStorage.removeItem('fsu_oj_active_mock');
+        await refreshBootstrap(true);
+        const cb = onAuthSuccessCallback;
+        closeAuthModal();
+        showToast(`欢迎回来，${res.user.nickname}！`, 'ok');
+        if (cb) cb(res.user);
+        else route();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
+  function renderTopbarAuth() {
+    const box = document.getElementById('topbar-auth');
+    const u = state.bootstrap?.currentUser;
+    if (!u) {
+      box.innerHTML = `
+        <button class="btn btn-primary btn-sm" id="btn-open-login">登录 / 注册</button>
+      `;
+      document.getElementById('btn-open-login').onclick = () => openAuthModal('login');
+      return;
+    }
+    box.innerHTML = `
+      <span class="user-chip" title="当前登录账号：${escHtml(u.username)}">
+        <span>👤 ${escHtml(u.nickname)}</span>
+        ${u.role === 'admin' ? '<span class="role-tag">管理员</span>' : ''}
+      </span>
+      <button class="btn btn-outline btn-sm" id="btn-logout">退出</button>
+    `;
+    document.getElementById('btn-logout').onclick = async () => {
+      await api('/api/auth/logout', { method: 'POST' });
+      state.problemCache.clear();
+      state.activeMockSession = null;
+      localStorage.removeItem('fsu_oj_active_mock');
+      await refreshBootstrap(true);
+      showToast('已退出登录');
+      route();
+    };
   }
 
   // ==================== Bootstrap & Global UI ====================
-  async function refreshBootstrap() {
-    state.bootstrap = await api('/api/bootstrap');
+  async function refreshBootstrap(includeFull = false) {
+    const needFull = includeFull || state.problemCache.size === 0;
+    state.bootstrap = await api(`/api/bootstrap${needFull ? '?full=1' : ''}`);
     const b = state.bootstrap;
-    document.getElementById('topbar-progress').textContent = `已 AC ${b.solvedCount} / ${b.totalProblems}`;
-    const avail = b.languages.filter((l) => l.available).map((l) => l.shortName);
+    if (b.problemDetails) {
+      for (const [pid, detail] of Object.entries(b.problemDetails)) {
+        state.problemCache.set(pid, detail);
+      }
+      delete b.problemDetails;
+    }
+    document.getElementById('topbar-progress').textContent = b.currentUser
+      ? `已 AC ${b.solvedCount} / ${b.totalProblems}`
+      : `未登录 · 共 ${b.totalProblems} 题`;
+    const avail = b.languages.filter((l) => l.available);
+    const pool = b.judgePool || { maxConcurrent: 4, active: 0, queued: 0 };
     const langPill = document.getElementById('topbar-langs');
-    langPill.textContent = `可用语言 (${avail.length})：${avail.slice(0, 4).join(' / ')}${avail.length > 4 ? '…' : ''}`;
+    langPill.textContent = `${pool.maxConcurrent} 路并发 · ${avail.length} 语言就绪`;
     langPill.onclick = () => {
-      const msg = b.languages
-        .map((l) => `${l.available ? '✓' : '✗'} ${l.name} — ${l.version}`)
-        .join('\n');
-      alert(`本机评测环境检测状态：\n\n${msg}`);
+      const msg =
+        `并发评测池：${pool.maxConcurrent} 路并行（当前运行 ${pool.active}，排队 ${pool.queued}）\n已注册考生：${b.registeredUsersCount || 0} 人\n\n` +
+        b.languages.map((l) => `${l.available ? '✓' : '✗'} ${l.name} — ${l.version}`).join('\n');
+      alert(`服务器评测环境状态：\n\n${msg}`);
     };
+    renderTopbarAuth();
     // Sync active mock session from server if exists
     if (state.activeMockSession) {
       const found = (b.mockSessions || []).find((s) => s.id === state.activeMockSession.id);
       if (found) {
         state.activeMockSession = found.finishedAt ? null : found;
         localStorage.setItem('fsu_oj_active_mock', JSON.stringify(state.activeMockSession));
+      } else {
+        state.activeMockSession = null;
+        localStorage.removeItem('fsu_oj_active_mock');
       }
     }
     renderMockBanner();
@@ -410,6 +533,9 @@
     } else if (section === 'record' && param) {
       setActiveNav('records');
       await renderRecordDetail(param);
+    } else if (section === 'ranklist') {
+      setActiveNav('ranklist');
+      await renderRanklist();
     } else if (section === 'manage') {
       setActiveNav('manage');
       renderManageProblems();
@@ -419,21 +545,30 @@
     }
   }
 
-  // ==================== View 1: Luogu Problem List ====================
+  // ==================== View 1: Luogu Problem List (0ms client-side filter) ====================
   async function renderProblemsList() {
     const b = state.bootstrap;
     const f = state.filters;
-    const params = new URLSearchParams();
-    if (f.listId !== 'all') params.set('listId', f.listId);
-    if (f.difficulty !== 'all') params.set('difficulty', f.difficulty);
-    if (f.tag !== 'all') params.set('tag', f.tag);
-    if (f.status !== 'all') params.set('status', f.status);
-    if (f.q) params.set('q', f.q);
+    const allProbs = b.problems || [];
+    const listObj = f.listId !== 'all' ? b.trainingLists.find((l) => l.id === f.listId) : null;
+    const listSet = listObj ? new Set(listObj.problemIds) : null;
 
-    const data = await api(`/api/problems?${params.toString()}`);
-    state.problems = data.problems;
-
-    const activeList = b.trainingLists.find((l) => l.id === f.listId);
+    let filtered = allProbs;
+    if (listSet) filtered = filtered.filter((p) => listSet.has(p.id));
+    if (f.difficulty !== 'all') filtered = filtered.filter((p) => p.difficulty === f.difficulty);
+    if (f.tag !== 'all') filtered = filtered.filter((p) => (p.tags || []).includes(f.tag));
+    if (f.status !== 'all') filtered = filtered.filter((p) => p.userStatus === f.status);
+    if (f.q) {
+      const q = f.q.trim().toLowerCase();
+      filtered = filtered.filter(
+        (p) =>
+          p.id.toLowerCase().includes(q) ||
+          p.title.toLowerCase().includes(q) ||
+          (p.tags || []).some((t) => t.toLowerCase().includes(q))
+      );
+    }
+    state.problems = filtered;
+    const activeList = listObj;
 
     viewRoot.innerHTML = `
       <section class="lg-banner">
@@ -638,15 +773,29 @@
 
   // ==================== View 2: Luogu Problem Detail & Coding ====================
   async function renderProblemDetail(pid) {
-    let data;
-    try {
-      data = await api(`/api/problems/${encodeURIComponent(pid)}`);
-    } catch (err) {
-      viewRoot.innerHTML = `<div class="lg-container" style="margin-top:32px;"><div class="lg-card"><h2>${escHtml(err.message)}</h2><a class="btn btn-primary" href="#/problems">返回题库</a></div></div>`;
-      return;
+    let p = state.problemCache.get(pid);
+    if (!p) {
+      try {
+        const data = await api(`/api/problems/${encodeURIComponent(pid)}`);
+        p = data.problem;
+        state.problemCache.set(pid, p);
+      } catch (err) {
+        viewRoot.innerHTML = `<div class="lg-container" style="margin-top:32px;"><div class="lg-card"><h2>${escHtml(err.message)}</h2><a class="btn btn-primary" href="#/problems">返回题库</a></div></div>`;
+        return;
+      }
+    } else {
+      // Sync live stats from bootstrap
+      const summary = (state.bootstrap?.problems || []).find((x) => x.id === pid);
+      if (summary) {
+        p = {
+          ...p,
+          userStatus: summary.userStatus,
+          bestScore: summary.bestScore,
+          submissionsCount: summary.submissionsCount,
+          acceptedCount: summary.acceptedCount
+        };
+      }
     }
-
-    const p = data.problem;
     state.currentProblem = p;
     const langs = state.bootstrap.languages;
 
@@ -1069,6 +1218,11 @@
     }
 
     async function doSubmit() {
+      if (!state.bootstrap?.currentUser) {
+        openAuthModal('register', () => doSubmit());
+        showToast('请先注册或登录账号，即可提交并独立保存你的 AC 进度', 'err');
+        return;
+      }
       const btn = document.getElementById('btn-submit-code');
       btn.disabled = true;
       btn.innerHTML = '<span class="spinner"></span> 评测中...';
@@ -1084,6 +1238,7 @@
           })
         });
         await refreshBootstrap();
+        if (submission) state.lastSubmissionCache = submission;
         showToast(
           submission.status === 'AC'
             ? `恭喜！${p.id} Accepted (100 分)`
@@ -1200,15 +1355,16 @@
 
   // ==================== View 3: Luogu Record Detail (Colored Test Case Grid!) ====================
   async function renderRecordDetail(recordId) {
-    let data;
-    try {
-      data = await api(`/api/submissions/${encodeURIComponent(recordId)}`);
-    } catch (err) {
-      viewRoot.innerHTML = `<div class="lg-container" style="margin-top:32px;"><div class="lg-card"><h2>${escHtml(err.message)}</h2><a class="btn btn-primary" href="#/records">返回评测记录</a></div></div>`;
-      return;
+    let sub = state.lastSubmissionCache && state.lastSubmissionCache.id === recordId ? state.lastSubmissionCache : null;
+    if (!sub) {
+      try {
+        const data = await api(`/api/submissions/${encodeURIComponent(recordId)}`);
+        sub = data.submission;
+      } catch (err) {
+        viewRoot.innerHTML = `<div class="lg-container" style="margin-top:32px;"><div class="lg-card"><h2>${escHtml(err.message)}</h2><a class="btn btn-primary" href="#/records">返回评测记录</a></div></div>`;
+        return;
+      }
     }
-
-    const sub = data.submission;
     const scoreCls = sub.score === 100 ? 'score-100' : sub.score > 0 ? 'score-mid' : 'score-0';
 
     viewRoot.innerHTML = `
@@ -1222,8 +1378,7 @@
             </h1>
             <div class="lg-banner-actions">
               <a class="btn btn-primary" href="#/problem/${sub.problemId}">返回题目</a>
-              <button class="btn btn-ghost-light" id="btn-reedit-code">载入此代码重新编辑</button>
-              <button class="btn btn-ghost-light" id="btn-copy-sub-code">复制提交代码</button>
+              ${sub.canViewCode ? '<button class="btn btn-ghost-light" id="btn-reedit-code">载入此代码重新编辑</button><button class="btn btn-ghost-light" id="btn-copy-sub-code">复制提交代码</button>' : ''}
               <a class="btn btn-ghost-light" href="#/records">全部评测记录</a>
             </div>
           </div>
@@ -1259,6 +1414,7 @@
                   <span style="margin-left:6px;">${verdictFullLabel(sub.status)}</span>
                 </div>
                 <div style="font-size:12.5px;color:var(--lg-muted);margin-top:4px;">
+                  提交者：<strong>${escHtml(sub.nickname || sub.username || '考生')}</strong> ·
                   语言：<strong>${escHtml(sub.languageName)}</strong>${sub.enableO2 ? ' <span class="tag-chip" style="margin:0 4px;">O2</span>' : ''} ·
                   代码长度：${sub.codeLength} B ·
                   通过测试点：${sub.passedCount ?? 0} / ${sub.totalCases ?? (sub.cases?.length || 0)} ·
@@ -1299,9 +1455,13 @@
         <div class="lg-card">
           <div class="lg-card-title">
             <span>源代码 (${escHtml(sub.languageName)}${sub.enableO2 ? ' O2' : ''})</span>
-            <button class="btn btn-outline btn-sm" id="btn-copy-code-2">复制源码</button>
+            ${sub.canViewCode ? '<button class="btn btn-outline btn-sm" id="btn-copy-code-2">复制源码</button>' : ''}
           </div>
-          <pre class="code-viewer">${escHtml(sub.code)}</pre>
+          ${
+            sub.canViewCode
+              ? `<pre class="code-viewer">${escHtml(sub.code)}</pre>`
+              : `<div style="padding:20px;text-align:center;color:var(--lg-muted);background:#f8fafc;border-radius:5px;">🔒 为防止刷题互相抄袭，仅提交者本人与管理员可查看该提交的源代码。</div>`
+          }
         </div>
       </div>
     `;
@@ -1352,17 +1512,19 @@
       renderInspector(initIdx);
     }
 
-    document.getElementById('btn-copy-sub-code').onclick = () => copyText(sub.code, '已复制源代码');
-    document.getElementById('btn-copy-code-2').onclick = () => copyText(sub.code, '已复制源代码');
-    document.getElementById('btn-reedit-code').onclick = () => {
-      state.pendingCodeRestore = {
-        problemId: sub.problemId,
-        language: sub.language,
-        code: sub.code,
-        enableO2: sub.enableO2
+    if (sub.canViewCode) {
+      document.getElementById('btn-copy-sub-code').onclick = () => copyText(sub.code, '已复制源代码');
+      document.getElementById('btn-copy-code-2').onclick = () => copyText(sub.code, '已复制源代码');
+      document.getElementById('btn-reedit-code').onclick = () => {
+        state.pendingCodeRestore = {
+          problemId: sub.problemId,
+          language: sub.language,
+          code: sub.code,
+          enableO2: sub.enableO2
+        };
+        navigate(`#/problem/${sub.problemId}`);
       };
-      navigate(`#/problem/${sub.problemId}`);
-    };
+    }
   }
 
   // ==================== View 4: Submission Records List ====================
@@ -1373,6 +1535,7 @@
           <thead>
             <tr>
               <th>记录编号</th>
+              <th>提交者</th>
               <th>状态</th>
               <th>得分</th>
               <th>题目</th>
@@ -1385,12 +1548,13 @@
           <tbody>
             ${
               submissions.length === 0
-                ? `<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--lg-muted);">暂无评测记录</td></tr>`
+                ? `<tr><td colspan="9" style="text-align:center;padding:30px;color:var(--lg-muted);">暂无评测记录</td></tr>`
                 : submissions
                     .map(
                       (s) => `
                   <tr>
                     <td style="font-family:var(--font-mono);font-weight:700;"><a href="#/record/${s.id}">#${s.id}</a></td>
+                    <td style="font-weight:600;color:#334155;">${escHtml(s.nickname || s.username || '考生')}</td>
                     <td><a href="#/record/${s.id}"><span class="verdict-pill v-${s.status}">${s.status}</span></a></td>
                     <td style="font-family:var(--font-mono);font-weight:700;color:${s.score === 100 ? 'var(--verdict-ac)' : s.score > 0 ? 'var(--diff-orange)' : 'var(--verdict-wa)'};">${s.score}</td>
                     <td><a href="#/problem/${s.problemId}"><strong>${s.problemId}</strong> ${escHtml(s.problemTitle)}</a></td>
@@ -1417,10 +1581,10 @@
         <div class="lg-banner-inner">
           <div>
             <h1 class="lg-banner-title">评测记录</h1>
-            <div class="lg-banner-sub">点击任意记录编号或状态徽章，查看洛谷风格的逐测试点色块详情与代码回溯</div>
+            <div class="lg-banner-sub">支持按题号、提交者、状态筛选；点击记录编号查看 10 点彩色测试结果（他人源码自动隐藏防剧透）</div>
           </div>
           <div>
-            <button class="btn btn-ghost-light" id="btn-clear-records">清空本地做题记录</button>
+            ${state.bootstrap?.currentUser ? '<button class="btn btn-ghost-light" id="btn-clear-records">清空我的做题记录</button>' : ''}
           </div>
         </div>
       </section>
@@ -1429,6 +1593,7 @@
         <div class="lg-card">
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
             <input id="rec-filter-pid" class="input-control" placeholder="按题号筛选，如 B2001" value="${escHtml(filterPid)}" />
+            <input id="rec-filter-user" class="input-control" placeholder="按提交者昵称/用户名" />
             <select id="rec-filter-status" class="select-control">
               <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>全部评测状态</option>
               <option value="AC">Accepted (AC)</option>
@@ -1437,6 +1602,11 @@
               <option value="TLE">Time Limit Exceeded (TLE)</option>
               <option value="RE">Runtime Error (RE)</option>
             </select>
+            ${
+              state.bootstrap?.currentUser
+                ? `<label class="o2-label"><input type="checkbox" id="rec-filter-mine" /><span>只看我的记录</span></label>`
+                : ''
+            }
             <button class="btn btn-primary btn-sm" id="btn-rec-search">筛选</button>
           </div>
           <div id="records-table-container">${renderSubmissionsTableHtml(data.submissions)}</div>
@@ -1446,34 +1616,124 @@
 
     const doFilter = async () => {
       const pid = document.getElementById('rec-filter-pid').value.trim();
+      const uname = document.getElementById('rec-filter-user').value.trim();
       const st = document.getElementById('rec-filter-status').value;
+      const mine = document.getElementById('rec-filter-mine')?.checked;
       const q = new URLSearchParams();
       if (pid) q.set('problemId', pid);
+      if (uname) q.set('username', uname);
       if (st !== 'all') q.set('status', st);
+      if (mine) q.set('mine', '1');
       const r = await api(`/api/submissions?${q.toString()}`);
       document.getElementById('records-table-container').innerHTML = renderSubmissionsTableHtml(r.submissions);
     };
 
     document.getElementById('btn-rec-search').onclick = doFilter;
     document.getElementById('rec-filter-status').onchange = doFilter;
-    document.getElementById('rec-filter-pid').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') doFilter();
-    });
+    const mineCheck = document.getElementById('rec-filter-mine');
+    if (mineCheck) mineCheck.onchange = doFilter;
+    document.getElementById('rec-filter-pid').addEventListener('keydown', (e) => { if (e.key === 'Enter') doFilter(); });
+    document.getElementById('rec-filter-user').addEventListener('keydown', (e) => { if (e.key === 'Enter') doFilter(); });
 
-    document.getElementById('btn-clear-records').onclick = async () => {
-      if (!confirm('确定清空本地所有提交记录与模拟赛成绩吗？题库题目不会被删除。')) return;
-      await api('/api/reset-progress', { method: 'POST' });
-      state.activeMockSession = null;
-      localStorage.removeItem('fsu_oj_active_mock');
-      await refreshBootstrap();
-      showToast('已清空本地提交记录');
-      renderRecordsList('');
-    };
+    const clearBtn = document.getElementById('btn-clear-records');
+    if (clearBtn) {
+      clearBtn.onclick = async () => {
+        if (!confirm('确定仅清空你自己当前账号的提交记录与模拟赛成绩吗？不会影响其他同学的数据。')) return;
+        await api('/api/reset-progress', { method: 'POST' });
+        state.activeMockSession = null;
+        localStorage.removeItem('fsu_oj_active_mock');
+        await refreshBootstrap(true);
+        showToast('已清空你的个人提交记录');
+        renderRecordsList('');
+      };
+    }
+  }
+
+  // ==================== View 4B: Classmate Leaderboard (过题排行榜) ====================
+  async function renderRanklist() {
+    const data = await api('/api/leaderboard');
+    const rows = data.leaderboard || [];
+    const total = data.totalProblems || 100;
+    const meId = state.bootstrap?.currentUser?.id || null;
+
+    viewRoot.innerHTML = `
+      <section class="lg-banner">
+        <div class="lg-banner-inner">
+          <div>
+            <h1 class="lg-banner-title">过题排行榜 · 佛山大学复试机试备考榜</h1>
+            <div class="lg-banner-sub">按「已 AC 题数 → 累计最高分 → 提交通过率」实时排名，激励大家一起刷通 B2001–B2100</div>
+          </div>
+          <div class="lg-banner-stats">
+            <div class="lg-stat-box">
+              <div class="lg-stat-label">参与考生</div>
+              <div class="lg-stat-value">${rows.length}</div>
+            </div>
+            <div class="lg-stat-box">
+              <div class="lg-stat-label">题库总题数</div>
+              <div class="lg-stat-value">${total}</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="lg-container">
+        <div class="lg-card">
+          <div class="lg-table-wrap">
+            <table class="lg-table">
+              <thead>
+                <tr>
+                  <th style="width:68px;text-align:center;">排名</th>
+                  <th>考生</th>
+                  <th style="width:110px;">已通过 (AC)</th>
+                  <th style="width:180px;">题库完成度</th>
+                  <th style="width:100px;">总最高分</th>
+                  <th style="width:130px;">提交 / 通过率</th>
+                  <th style="width:110px;">模拟赛最高</th>
+                  <th style="width:150px;">最近活跃</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  rows.length === 0
+                    ? `<tr><td colspan="8" style="text-align:center;padding:32px;color:var(--lg-muted);">暂无已注册考生，点击右上角「登录 / 注册」抢占榜首！</td></tr>`
+                    : rows
+                        .map((r) => {
+                          const rCls = r.rank <= 3 ? `rank-${r.rank}` : 'rank-other';
+                          const pct = Math.round((r.solvedCount / total) * 100);
+                          const isMe = meId && r.userId === meId;
+                          return `
+                            <tr class="${isMe ? 'rank-row-me' : ''}">
+                              <td style="text-align:center;"><span class="rank-badge ${rCls}">${r.rank}</span></td>
+                              <td>
+                                <strong>${escHtml(r.nickname)}</strong>
+                                <span style="font-size:12px;color:var(--lg-muted);margin-left:4px;">@${escHtml(r.username)}</span>
+                                ${isMe ? '<span class="tag-chip fsu" style="margin-left:6px;">我</span>' : ''}
+                              </td>
+                              <td style="font-family:var(--font-mono);font-weight:800;color:var(--verdict-ac);font-size:15px;">${r.solvedCount}</td>
+                              <td>
+                                <div style="display:flex;align-items:center;gap:8px;">
+                                  <div class="ac-bar-track" style="flex:1;"><div class="ac-bar-fill ${pct === 100 ? 'full' : ''}" style="width:${pct}%;"></div></div>
+                                  <span style="font-family:var(--font-mono);font-size:12px;color:var(--lg-muted);">${pct}%</span>
+                                </div>
+                              </td>
+                              <td style="font-family:var(--font-mono);font-weight:700;">${r.totalBestScore}</td>
+                              <td style="font-family:var(--font-mono);font-size:12.5px;">${r.totalSubmissions} 次 (${r.acRate}%)</td>
+                              <td style="font-family:var(--font-mono);font-weight:700;color:#2563eb;">${r.bestMockScore > 0 ? r.bestMockScore : '—'}</td>
+                              <td style="font-size:12px;color:var(--lg-muted);">${formatTime(r.lastActiveAt)}</td>
+                            </tr>`;
+                        })
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   // ==================== View 5: Training Lists (题单) ====================
   async function renderTrainingLists() {
-    await refreshBootstrap();
     const lists = state.bootstrap.trainingLists;
 
     viewRoot.innerHTML = `
@@ -1532,7 +1792,6 @@
 
   // ==================== View 6: FSU Timed Mock Exams (模拟赛) ====================
   async function renderContests() {
-    await refreshBootstrap();
     const exams = state.bootstrap.mockExams;
     const sessions = state.bootstrap.mockSessions || [];
 
@@ -1627,6 +1886,11 @@
 
     viewRoot.querySelectorAll('[data-start-mock]').forEach((btn) => {
       btn.onclick = async () => {
+        if (!state.bootstrap?.currentUser) {
+          openAuthModal('register', () => btn.click());
+          showToast('请先登录或注册账号后再开始个人限时模拟赛', 'err');
+          return;
+        }
         try {
           const { session } = await api(`/api/mocks/${btn.dataset.startMock}/start`, { method: 'POST' });
           state.activeMockSession = session;
@@ -1891,6 +2155,7 @@
           })
         });
         await refreshBootstrap();
+        if (submission) state.lastSubmissionCache = submission;
         showToast(`题目 ${problem.id} 已保存！`, 'ok');
         navigate(`#/problem/${problem.id}`);
       } catch (err) {
@@ -1916,5 +2181,6 @@
   };
 
   window.addEventListener('hashchange', route);
+  initAuthModal();
   route();
 })();

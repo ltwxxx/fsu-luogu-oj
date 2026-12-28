@@ -488,12 +488,30 @@ async function judgeSubmission({ problem, testdataDir, language, code, enableO2 
     let totalTimeMs = 0;
     let maxMemoryKb = 0;
     let firstFailStatus = null;
+    let consecutiveTle = 0;
 
     for (const cid of caseIds) {
       const inPath = path.join(testdataDir, `${cid}.in`);
       const outPath = path.join(testdataDir, `${cid}.out`);
       const expected = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : '';
       const inputRaw = fs.readFileSync(inPath, 'utf8');
+
+      // Protect shared 20-user judge slots from infinite loops holding a worker for 15+ seconds
+      if (consecutiveTle >= 3) {
+        cases.push({
+          id: cid,
+          status: 'TLE',
+          score: 0,
+          timeMs: effectiveTimeLimit,
+          memoryKb: 0,
+          message: 'Time Limit Exceeded (连续超时，已快速跳过剩余测试点).',
+          inputPreview: truncatePreview(inputRaw.trim(), 240),
+          expectedPreview: truncatePreview(expected.trim(), 240),
+          actualPreview: '',
+          stderrPreview: ''
+        });
+        continue;
+      }
 
       const run = await execWithRunner(
         compiled.runCmd,
@@ -514,18 +532,23 @@ async function judgeSubmission({ problem, testdataDir, language, code, enableO2 
 
       if (run.meta.timedOut || run.meta.cpuMs > effectiveTimeLimit) {
         status = 'TLE';
+        consecutiveTle++;
         message = `Time Limit Exceeded (limit ${effectiveTimeLimit}ms).`;
       } else if (run.meta.mle) {
         status = 'MLE';
+        consecutiveTle = 0;
         message = `Memory Limit Exceeded (${usedMem}KB > ${memoryLimitMb * 1024}KB).`;
       } else if (run.meta.signal !== 0) {
         status = 'RE';
+        consecutiveTle = 0;
         message = `Runtime Error. Terminated by signal ${run.meta.signal}.`;
       } else if (run.meta.exitCode !== 0) {
         status = 'RE';
+        consecutiveTle = 0;
         const errHint = run.stderr ? ` ${truncatePreview(run.stderr.trim(), 120)}` : '';
         message = `Runtime Error. Exit code ${run.meta.exitCode}.${errHint}`;
       } else {
+        consecutiveTle = 0;
         const cmp =
           problem.checker === 'float_tokens'
             ? compareFloatTokens(expected, run.stdout, problem.eps || 1e-4)

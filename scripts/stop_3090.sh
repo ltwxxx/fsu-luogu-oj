@@ -8,4 +8,5 @@ for f in logs/tunnel_watchdog.pid logs/tunnel.pid logs/server.pid; do
   fi
 done
 pkill -f "nokey@localhost.run" 2>/dev/null || true
+pkill -f "ap.a.pinggy.io" 2>/dev/null || true
 echo "Stopped FSU OJ server and HTTPS tunnel on 3090."

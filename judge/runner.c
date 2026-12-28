@@ -72,6 +72,14 @@ int main(int argc, char **argv) {
         fsize_lim.rlim_max = 16ULL * 1024ULL * 1024ULL;
         setrlimit(RLIMIT_FSIZE, &fsize_lim);
 
+        // Disable core dumps to prevent disk bloat on segfaults.
+        struct rlimit core_lim = {0, 0};
+        setrlimit(RLIMIT_CORE, &core_lim);
+
+        // Cap open file descriptors per child process.
+        struct rlimit nofile_lim = {64, 64};
+        setrlimit(RLIMIT_NOFILE, &nofile_lim);
+
         // Set generous CPU limit slightly above wall limit as a safety net.
         struct rlimit cpu_lim;
         rlim_t cpu_sec = (rlim_t)((time_limit_ms + 1999) / 1000) + 1;

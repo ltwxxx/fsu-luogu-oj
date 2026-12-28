@@ -2,6 +2,8 @@ node_modules/
 .DS_Store
 judge/runner
 data/problems/
+data/store/users.json
+data/store/.auth_secret
 data/store/submissions.json
 data/store/mock_sessions.json
 *.log

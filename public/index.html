@@ -35,7 +35,11 @@
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>记录</span>
         </button>
-        <button class="lg-nav-item" data-route="manage" title="添加/导入自定义题目">
+        <button class="lg-nav-item" data-route="ranklist" title="过题排行榜">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>排名</span>
+        </button>
+        <button class="lg-nav-item" data-route="manage" title="添加/导入自定义题目（管理员）">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
           <span>加题</span>
         </button>
@@ -57,8 +61,9 @@
           </form>
         </div>
         <div class="topbar-right">
-          <div id="topbar-progress" class="topbar-pill pill-green" title="当前已通过题数">已 AC 0 / 100</div>
-          <div id="topbar-langs" class="topbar-pill pill-blue" title="点击查看本地编译器状态">本地评测就绪</div>
+          <div id="topbar-progress" class="topbar-pill pill-green" title="当前账号已通过题数">已 AC 0 / 100</div>
+          <div id="topbar-langs" class="topbar-pill pill-blue" title="点击查看评测机与语言状态">评测机就绪</div>
+          <div id="topbar-auth" class="topbar-auth"></div>
         </div>
       </header>
 
@@ -69,9 +74,42 @@
       <main id="view-root" class="view-root"></main>
 
       <footer class="lg-footer">
-        <span>佛山大学研究生复试机试本地模拟练习平台 · 仿洛谷评测界面与交互</span>
-        <span>支持 C / C++14 / C++17 / C++20 (O2) / Python 3 / JavaScript 本地实时编译评测</span>
+        <span>佛山大学研究生复试机试多人在线评测平台 · 仿洛谷入门题库 (B2001–B2100)</span>
+        <span>支持多用户独立进度、过题排行榜与 C / C++14/17/20 (O2) / Python 3 / JavaScript / Java 并发评测</span>
       </footer>
+    </div>
+  </div>
+
+  <!-- Auth Modal (Login / Register) -->
+  <div id="auth-modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong id="auth-modal-title">账号登录 · 佛山大学复试机试平台</strong>
+        <button class="modal-close" id="auth-modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="tabs-bar" style="margin-bottom:14px;">
+        <button class="tab-btn active" id="auth-tab-login" type="button">账号登录</button>
+        <button class="tab-btn" id="auth-tab-register" type="button">注册新账号</button>
+      </div>
+      <form id="auth-form" style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <label style="font-size:12.5px;font-weight:600;display:block;margin-bottom:4px;">用户名（学号 / 拼音 / 昵称，2-20位）</label>
+          <input id="auth-username" class="input-control" style="width:100%;" placeholder="例如：zhangsan 或 202601" required autocomplete="username" />
+        </div>
+        <div id="auth-nick-wrap" class="hidden">
+          <label style="font-size:12.5px;font-weight:600;display:block;margin-bottom:4px;">显示昵称（选填，用于排行榜显示）</label>
+          <input id="auth-nickname" class="input-control" style="width:100%;" placeholder="例如：张三（计算机复试）" />
+        </div>
+        <div>
+          <label style="font-size:12.5px;font-weight:600;display:block;margin-bottom:4px;">密码（至少 4 位）</label>
+          <input id="auth-password" type="password" class="input-control" style="width:100%;" placeholder="请输入密码" required autocomplete="current-password" />
+        </div>
+        <div id="auth-error" class="auth-error hidden"></div>
+        <div style="font-size:12px;color:var(--lg-muted);" id="auth-tip">
+          提示：系统首个注册账号自动成为管理员（可向题库新增题目），其余同学为考生账号，各自独立保存 AC 进度与模拟赛成绩。
+        </div>
+        <button type="submit" class="btn btn-primary" id="auth-submit-btn" style="width:100%;padding:9px;">立即登录</button>
+      </form>
     </div>
   </div>
 

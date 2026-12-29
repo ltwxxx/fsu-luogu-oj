@@ -561,7 +561,7 @@
       };
       document.getElementById('u-filter-go').onclick = applyUserFilter;
       document.getElementById('u-search').addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') applyUserFilter();
+        if (!e.isComposing && e.keyCode !== 229 && e.key === 'Enter') applyUserFilter();
       });
 
       const createForm = document.getElementById('admin-create-user-form');
@@ -812,7 +812,7 @@
       };
       document.getElementById('p-filter-go').onclick = applyProbFilter;
       document.getElementById('p-search').addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') applyProbFilter();
+        if (!e.isComposing && e.keyCode !== 229 && e.key === 'Enter') applyProbFilter();
       });
 
       bodyEl.querySelectorAll('[data-p-edit]').forEach((btn) => {
@@ -1425,6 +1425,12 @@
         renderSubmissionsTab();
       };
       document.getElementById('sf-go').onclick = doQuery;
+      document.getElementById('sf-user').addEventListener('keydown', (e) => {
+        if (!e.isComposing && e.keyCode !== 229 && e.key === 'Enter') doQuery();
+      });
+      document.getElementById('sf-pid').addEventListener('keydown', (e) => {
+        if (!e.isComposing && e.keyCode !== 229 && e.key === 'Enter') doQuery();
+      });
       document.getElementById('sf-clear').onclick = () => {
         adminState.subFilters = { username: '', problemId: '', status: 'all', language: 'all' };
         renderSubmissionsTab();

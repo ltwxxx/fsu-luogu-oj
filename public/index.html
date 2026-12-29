@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>佛山大学复试机试模拟平台</title>
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=6" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -115,10 +115,21 @@
     </div>
   </div>
 
+  <!-- Judge Environment Modal -->
+  <div id="env-modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:520px;">
+      <div class="modal-head">
+        <strong>评测机与编译环境状态</strong>
+        <button class="modal-close" id="env-modal-close" aria-label="关闭">×</button>
+      </div>
+      <div id="env-modal-body"></div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="/admin.js?v=4"></script>
-  <script src="/app.js?v=3"></script>
+  <script src="/admin.js?v=6"></script>
+  <script src="/app.js?v=6"></script>
 </body>
 </html>

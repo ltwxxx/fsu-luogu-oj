@@ -17,6 +17,7 @@
     preferredLang: localStorage.getItem('fsu_oj_lang') || 'cpp17',
     enableO2: localStorage.getItem('fsu_oj_o2') !== 'false',
     editorTheme: localStorage.getItem('fsu_oj_theme') || 'dark',
+    editorFontSize: Number(localStorage.getItem('fsu_oj_fontsize')) || 14,
     splitMode: localStorage.getItem('fsu_oj_split') === 'true',
     activeMockSession: JSON.parse(localStorage.getItem('fsu_oj_active_mock') || 'null'),
     mockTimerHandle: null,
@@ -40,13 +41,17 @@
   function showToast(msg, type = 'ok') {
     const el = document.createElement('div');
     el.className = `toast ${type}`;
-    el.textContent = msg;
+    el.title = '点击关闭提示';
+    el.innerHTML = `<span style="font-weight:800;color:${type === 'ok' ? '#8ce99a' : '#fca5a5'};">${type === 'ok' ? '✓' : '!'}</span><span>${escHtml(msg)}</span>`;
     toastContainer.appendChild(el);
-    setTimeout(() => {
+    const dismiss = () => {
+      if (!el.isConnected) return;
       el.style.opacity = '0';
-      el.style.transition = 'opacity 0.25s';
-      setTimeout(() => el.remove(), 260);
-    }, 2600);
+      el.style.transition = 'opacity 0.2s';
+      setTimeout(() => el.remove(), 210);
+    };
+    el.onclick = dismiss;
+    setTimeout(dismiss, 2800);
   }
 
   async function api(url, options = {}) {
@@ -210,69 +215,229 @@
     return out.join('');
   }
 
-  // ==================== Code Editor Enhancements ====================
-  function attachCodeEditor(textarea, gutter, onShortcutRun, onShortcutSubmit) {
+  // ==================== Code Editor Enhancements (IME-Safe + Native Undo) ====================
+  function replaceSelectionSafe(textarea, start, end, replacement, selectMode = 'end') {
+    const prevVal = textarea.value;
+    const expectedVal = prevVal.slice(0, start) + replacement + prevVal.slice(end);
+    textarea.focus();
+    textarea.setSelectionRange(start, end);
+    let ok = false;
+    try {
+      if (replacement === '') {
+        ok = document.execCommand('delete', false);
+      } else {
+        ok = document.execCommand('insertText', false, replacement);
+      }
+    } catch {
+      ok = false;
+    }
+    // Verify the browser applied the exact edit; otherwise fall back cleanly to setRangeText
+    if (!ok || textarea.value !== expectedVal) {
+      textarea.value = prevVal;
+      textarea.setRangeText(replacement, start, end, selectMode);
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (selectMode === 'select') {
+      textarea.setSelectionRange(start, start + replacement.length);
+    } else {
+      const pos = start + replacement.length;
+      textarea.setSelectionRange(pos, pos);
+    }
+  }
+
+  function attachCodeEditor(textarea, gutter, onShortcutRun, onShortcutSubmit, opts = {}) {
+    if (textarea.dataset.editorAttached === '1') {
+      return { syncLines: () => {}, reportCursor: () => {} };
+    }
+    textarea.dataset.editorAttached = '1';
+    let isComposing = false;
+    let inCustomEdit = false;
+    let suppressNextEnterUntil = 0;
+
     function syncLines() {
       const count = textarea.value.split('\n').length;
       let nums = '';
       for (let i = 1; i <= Math.max(count, 16); i++) nums += `${i}\n`;
-      gutter.textContent = nums;
+      if (gutter.textContent !== nums) gutter.textContent = nums;
+      gutter.scrollTop = textarea.scrollTop;
     }
 
-    textarea.addEventListener('input', syncLines);
+    function reportCursor() {
+      if (typeof opts.onCursorChange !== 'function') return;
+      const pos = textarea.selectionStart || 0;
+      const before = textarea.value.slice(0, pos);
+      const line = before.split('\n').length;
+      const col = pos - before.lastIndexOf('\n');
+      opts.onCursorChange(line, col, textarea.value.length);
+    }
+
+    function runCustomEdit(fn) {
+      inCustomEdit = true;
+      try {
+        fn();
+      } finally {
+        inCustomEdit = false;
+      }
+      syncLines();
+      reportCursor();
+    }
+
+    textarea.addEventListener('compositionstart', () => {
+      isComposing = true;
+    });
+    textarea.addEventListener('compositionend', () => {
+      isComposing = false;
+      syncLines();
+      reportCursor();
+    });
+
+    textarea.addEventListener('input', () => {
+      syncLines();
+      reportCursor();
+    });
     textarea.addEventListener('scroll', () => {
       gutter.scrollTop = textarea.scrollTop;
     });
+    textarea.addEventListener('click', reportCursor);
+    textarea.addEventListener('keyup', reportCursor);
+    textarea.addEventListener('focus', reportCursor);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        gutter.scrollTop = textarea.scrollTop;
+      });
+      ro.observe(textarea);
+    }
+
+    // Handle Enter auto-indent & '}' auto-dedent in `beforeinput` (NOT `keydown`):
+    // 1. IME composition uses `insertCompositionText`, never `insertLineBreak`, so IME + Enter can never duplicate text.
+    // 2. Canceling `beforeinput` prevents double newlines in WebViews / CDP / Chromium where `keydown` and `char` arrive separately.
+    // 3. Plain lines without indentation or block openers pass straight through to native browser Enter.
+    textarea.addEventListener('beforeinput', (e) => {
+      if (inCustomEdit || isComposing || e.isComposing) return;
+
+      if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
+        if (Date.now() < suppressNextEnterUntil) {
+          if (e.cancelable) e.preventDefault();
+          return;
+        }
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        const val = textarea.value;
+        const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+        const beforeCursor = val.slice(lineStart, start);
+        const afterChar = val[end] || '';
+        const indent = beforeCursor.match(/^(\s*)/)[1];
+        const trimmedBefore = beforeCursor.trimEnd();
+        const openBlock = trimmedBefore.endsWith('{') || trimmedBefore.endsWith(':');
+
+        // Plain line with no indentation and no block opener: let browser handle natively!
+        if (!indent && !openBlock) return;
+        if (!e.cancelable) return;
+
+        e.preventDefault();
+        runCustomEdit(() => {
+          if (trimmedBefore.endsWith('{') && afterChar === '}') {
+            const insert = `\n${indent}    \n${indent}`;
+            replaceSelectionSafe(textarea, start, end, insert, 'end');
+            const midPos = start + 1 + indent.length + 4;
+            textarea.setSelectionRange(midPos, midPos);
+          } else {
+            const extra = openBlock ? '    ' : '';
+            replaceSelectionSafe(textarea, start, end, `\n${indent}${extra}`, 'end');
+          }
+        });
+        return;
+      }
+
+      // Smart '}' auto-dedent when closing a block on an indented blank line
+      if (e.inputType === 'insertText' && e.data === '}' && e.cancelable) {
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        if (start === end) {
+          const val = textarea.value;
+          const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+          const prefix = val.slice(lineStart, start);
+          if (/^ {4,}$/.test(prefix)) {
+            e.preventDefault();
+            runCustomEdit(() => {
+              replaceSelectionSafe(textarea, start - 4, start, '}', 'end');
+            });
+          }
+        }
+      }
+    });
 
     textarea.addEventListener('keydown', (e) => {
+      // Never intercept keys during IME composition
+      if (isComposing || e.isComposing || e.keyCode === 229) return;
+
+      // Ctrl/Cmd + S: save draft cleanly without triggering browser "Save Page"
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (typeof opts.onSaveShortcut === 'function') opts.onSaveShortcut();
+        return;
+      }
+
+      // Ctrl/Cmd + Enter (Run) / Ctrl/Cmd + Shift + Enter (Submit)
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
+        suppressNextEnterUntil = Date.now() + 120;
         if (e.shiftKey && onShortcutSubmit) onShortcutSubmit();
         else if (onShortcutRun) onShortcutRun();
         return;
       }
 
+      // Tab / Shift+Tab indentation (preserves native Undo stack)
       if (e.key === 'Tab') {
         e.preventDefault();
         const start = textarea.selectionStart;
         const end = textarea.selectionEnd;
         const val = textarea.value;
-        if (start === end && !e.shiftKey) {
-          textarea.value = val.slice(0, start) + '    ' + val.slice(end);
-          textarea.selectionStart = textarea.selectionEnd = start + 4;
-        } else {
-          const lineStart = val.lastIndexOf('\n', start - 1) + 1;
-          const block = val.slice(lineStart, end);
-          const replaced = e.shiftKey
-            ? block.replace(/^ {1,4}/gm, '')
-            : block.replace(/^/gm, '    ');
-          textarea.value = val.slice(0, lineStart) + replaced + val.slice(end);
-          textarea.selectionStart = lineStart;
-          textarea.selectionEnd = lineStart + replaced.length;
-        }
-        syncLines();
-        textarea.dispatchEvent(new Event('input'));
+        runCustomEdit(() => {
+          if (start === end && !e.shiftKey) {
+            replaceSelectionSafe(textarea, start, end, '    ', 'end');
+          } else {
+            const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+            const block = val.slice(lineStart, end);
+            const replaced = e.shiftKey
+              ? block.replace(/^ {1,4}/gm, '')
+              : block.replace(/^/gm, '    ');
+            if (replaced !== block) {
+              replaceSelectionSafe(textarea, lineStart, end, replaced, start === end ? 'end' : 'select');
+            }
+          }
+        });
         return;
       }
 
-      if (e.key === 'Enter') {
+      // Smart Backspace: delete a full 4-space indent level when at leading indentation
+      if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const start = textarea.selectionStart;
-        const val = textarea.value;
-        const lineStart = val.lastIndexOf('\n', start - 1) + 1;
-        const currentLine = val.slice(lineStart, start);
-        const indent = currentLine.match(/^(\s*)/)[1];
-        const extra = currentLine.trimEnd().endsWith('{') || currentLine.trimEnd().endsWith(':') ? '    ' : '';
-        e.preventDefault();
-        const insert = '\n' + indent + extra;
-        textarea.value = val.slice(0, start) + insert + val.slice(textarea.selectionEnd);
-        textarea.selectionStart = textarea.selectionEnd = start + insert.length;
-        syncLines();
-        textarea.dispatchEvent(new Event('input'));
+        const end = textarea.selectionEnd;
+        if (start === end && start >= 4) {
+          const val = textarea.value;
+          const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+          const prefix = val.slice(lineStart, start);
+          if (/^ +$/.test(prefix) && prefix.length >= 4 && prefix.length % 4 === 0) {
+            e.preventDefault();
+            runCustomEdit(() => {
+              replaceSelectionSafe(textarea, start - 4, start, '', 'end');
+            });
+          }
+        }
       }
     });
 
     syncLines();
-    return { syncLines };
+    reportCursor();
+    return { syncLines, reportCursor };
+  }
+
+  function applyEditorFontSize(boxEl, size) {
+    const clamped = [13, 14, 16].includes(Number(size)) ? Number(size) : 14;
+    state.editorFontSize = clamped;
+    localStorage.setItem('fsu_oj_fontsize', String(clamped));
+    if (boxEl) boxEl.style.fontSize = `${clamped}px`;
   }
 
   function getLangObj(id) {
@@ -331,6 +496,20 @@
     document.getElementById('auth-modal-close').onclick = closeAuthModal;
     document.getElementById('auth-modal-backdrop').addEventListener('click', (e) => {
       if (e.target.id === 'auth-modal-backdrop') closeAuthModal();
+    });
+    const envBackdrop = document.getElementById('env-modal-backdrop');
+    const envClose = document.getElementById('env-modal-close');
+    if (envClose && envBackdrop) {
+      envClose.onclick = () => envBackdrop.classList.add('hidden');
+      envBackdrop.addEventListener('click', (e) => {
+        if (e.target.id === 'env-modal-backdrop') envBackdrop.classList.add('hidden');
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeAuthModal();
+        if (envBackdrop) envBackdrop.classList.add('hidden');
+      }
     });
     document.getElementById('auth-tab-login').onclick = () => {
       authMode = 'login';
@@ -422,10 +601,29 @@
     const langPill = document.getElementById('topbar-langs');
     langPill.textContent = `${pool.maxConcurrent} 路并发 · ${avail.length} 语言就绪`;
     langPill.onclick = () => {
-      const msg =
-        `并发评测池：${pool.maxConcurrent} 路并行（当前运行 ${pool.active}，排队 ${pool.queued}）\n已注册考生：${b.registeredUsersCount || 0} 人\n\n` +
-        b.languages.map((l) => `${l.available ? '✓' : '✗'} ${l.name} — ${l.version}`).join('\n');
-      alert(`服务器评测环境状态：\n\n${msg}`);
+      const modal = document.getElementById('env-modal-backdrop');
+      const body = document.getElementById('env-modal-body');
+      if (!modal || !body) return;
+      body.innerHTML = `
+        <div class="meta-list" style="margin-bottom:12px;">
+          <div class="meta-row"><span class="meta-key">并发评测池</span><span class="meta-val" style="font-family:var(--font-mono);">${pool.maxConcurrent} 路并行（运行中 ${pool.active} · 排队 ${pool.queued}）</span></div>
+          <div class="meta-row"><span class="meta-key">已注册用户</span><span class="meta-val" style="font-family:var(--font-mono);">${b.registeredUsersCount || 0} 人</span></div>
+          <div class="meta-row"><span class="meta-key">在线题库</span><span class="meta-val" style="font-family:var(--font-mono);">${b.totalProblems} 题</span></div>
+        </div>
+        <div style="font-size:12.5px;font-weight:700;color:#374151;">可用编译器与运行环境</div>
+        <div class="env-lang-grid">
+          ${b.languages
+            .map(
+              (l) => `
+            <div class="env-lang-item ${l.available ? 'ok' : 'bad'}">
+              <div style="font-weight:700;color:${l.available ? '#15803d' : '#b91c1c'};">${l.available ? '✓' : '✗'} ${escHtml(l.name)}</div>
+              <div style="font-size:11.5px;color:var(--lg-muted);margin-top:2px;font-family:var(--font-mono);">${escHtml(l.version || '未安装')}</div>
+            </div>`
+            )
+            .join('')}
+        </div>
+      `;
+      modal.classList.remove('hidden');
     };
     renderTopbarAuth();
     renderAnnouncementBar();
@@ -540,6 +738,7 @@
     if (!state.bootstrap) await refreshBootstrap();
     const raw = (window.location.hash || '#/problems').replace(/^#\/?/, '');
     const [section, param] = raw.split('/');
+    window.scrollTo({ top: 0, behavior: 'instant' });
 
     if (section === 'problem' && param) {
       setActiveNav('problems');
@@ -571,8 +770,8 @@
     }
   }
 
-  // ==================== View 1: Problem List (0ms client-side filter) ====================
-  async function renderProblemsList() {
+  // ==================== View 1: Problem List (0ms client-side filter, IME-safe live search) ====================
+  function getFilteredProblems() {
     const b = state.bootstrap;
     const f = state.filters;
     const allProbs = b.problems || [];
@@ -593,15 +792,65 @@
           (p.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     }
+    return { filtered, activeList: listObj };
+  }
+
+  function renderProblemRowsHtml(list) {
+    if (!list.length) {
+      return `<tr><td colspan="6" style="text-align:center;padding:36px;color:var(--lg-muted);">暂无符合筛选条件的题目</td></tr>`;
+    }
+    return list
+      .map((p) => {
+        const icon =
+          p.userStatus === 'AC'
+            ? `<span class="status-icon status-ac" title="已通过">✓</span>`
+            : p.userStatus === 'TRY'
+            ? `<span class="status-icon status-try" title="已尝试，最高 ${p.bestScore} 分">−</span>`
+            : `<span class="status-icon status-none" title="未尝试">·</span>`;
+        const rate = p.submissionsCount > 0 ? Math.round((p.acceptedCount / p.submissionsCount) * 100) : 0;
+        const isFsu = p.tags.includes('佛大高频');
+        const tagHtml = state.showTagsInList
+          ? p.tags
+              .map((t) => `<span class="tag-chip ${t === '佛大高频' ? 'fsu' : ''}" data-pick-tag="${escHtml(t)}">${escHtml(t)}</span>`)
+              .join('')
+          : isFsu
+          ? `<span class="tag-chip fsu" data-pick-tag="佛大高频">佛大高频</span>`
+          : `<span style="color:#cbd5e1;font-size:12px;">已隐藏</span>`;
+        return `
+          <tr>
+            <td style="text-align:center;">${icon}</td>
+            <td class="prob-id-cell"><a href="#/problem/${p.id}" style="color:inherit;">${p.id}</a></td>
+            <td>
+              <a class="prob-title-link" href="#/problem/${p.id}">${escHtml(p.title)}</a>
+            </td>
+            <td>${tagHtml}</td>
+            <td><span class="diff-badge ${diffClass(p.difficulty)}">${escHtml(p.difficulty)}</span></td>
+            <td>
+              <div class="ac-bar-wrap" title="通过 ${p.acceptedCount} / 提交 ${p.submissionsCount}">
+                <div class="ac-bar-track">
+                  <div class="ac-bar-fill ${rate === 100 && p.submissionsCount > 0 ? 'full' : ''}" style="width:${rate}%;"></div>
+                </div>
+                <span class="ac-bar-text">${p.submissionsCount > 0 ? `${p.acceptedCount}/${p.submissionsCount} (${rate}%)` : '暂无提交'}</span>
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  async function renderProblemsList() {
+    const b = state.bootstrap;
+    const f = state.filters;
+    const { filtered, activeList } = getFilteredProblems();
     state.problems = filtered;
-    const activeList = listObj;
 
     viewRoot.innerHTML = `
       <section class="lg-banner">
         <div class="lg-banner-inner">
           <div>
             <h1 class="lg-banner-title">题目列表</h1>
-            <div class="lg-banner-sub">
+            <div class="lg-banner-sub" id="prob-list-subtitle">
               ${activeList ? `当前题单：${escHtml(activeList.title)} — ${escHtml(activeList.subtitle)}` : '佛山大学考研复试机试专项训练 · 完整收录 B2001–B2100 共 100 道入门经典题，每题配备 10 组真实测试点'}
             </div>
           </div>
@@ -662,7 +911,7 @@
           </div>
 
           <div class="filter-controls">
-            <input id="prob-search" class="input-control" style="width:260px;" placeholder="搜索题号、题目名称或算法标签..." value="${escHtml(f.q)}" />
+            <input id="prob-search" class="input-control" style="width:280px;" placeholder="搜索题号、题目名称或算法标签..." value="${escHtml(f.q)}" />
             <select id="prob-tag-select" class="select-control">
               <option value="all">全部算法标签</option>
               ${b.tags
@@ -670,7 +919,7 @@
                 .join('')}
             </select>
             <button id="btn-reset-filters" class="btn btn-outline btn-sm">重置筛选</button>
-            <span style="margin-left:auto;color:var(--lg-muted);font-size:12px;">共找到 <strong>${state.problems.length}</strong> 道题目</span>
+            <span style="margin-left:auto;color:var(--lg-muted);font-size:12px;">共找到 <strong id="prob-count">${state.problems.length}</strong> 道题目</span>
           </div>
         </div>
 
@@ -692,108 +941,93 @@
                   <th style="width:120px;">通过率</th>
                 </tr>
               </thead>
-              <tbody>
-                ${
-                  state.problems.length === 0
-                    ? `<tr><td colspan="6" style="text-align:center;padding:36px;color:var(--lg-muted);">暂无符合筛选条件的题目</td></tr>`
-                    : state.problems
-                        .map((p) => {
-                          const icon =
-                            p.userStatus === 'AC'
-                              ? `<span class="status-icon status-ac" title="已通过">✓</span>`
-                              : p.userStatus === 'TRY'
-                              ? `<span class="status-icon status-try" title="已尝试，最高 ${p.bestScore} 分">−</span>`
-                              : `<span class="status-icon status-none" title="未尝试">·</span>`;
-                          const rate =
-                            p.submissionsCount > 0 ? Math.round((p.acceptedCount / p.submissionsCount) * 100) : 0;
-                          const isFsu = p.tags.includes('佛大高频');
-                          const tagHtml = state.showTagsInList
-                            ? p.tags
-                                .map(
-                                  (t) =>
-                                    `<span class="tag-chip ${t === '佛大高频' ? 'fsu' : ''}" data-pick-tag="${escHtml(t)}">${escHtml(t)}</span>`
-                                )
-                                .join('')
-                            : isFsu
-                            ? `<span class="tag-chip fsu" data-pick-tag="佛大高频">佛大高频</span>`
-                            : `<span style="color:#cbd5e1;font-size:12px;">已隐藏</span>`;
-                          return `
-                            <tr>
-                              <td style="text-align:center;">${icon}</td>
-                              <td class="prob-id-cell"><a href="#/problem/${p.id}" style="color:inherit;">${p.id}</a></td>
-                              <td>
-                                <a class="prob-title-link" href="#/problem/${p.id}">${escHtml(p.title)}</a>
-                              </td>
-                              <td>${tagHtml}</td>
-                              <td><span class="diff-badge ${diffClass(p.difficulty)}">${escHtml(p.difficulty)}</span></td>
-                              <td>
-                                <div class="ac-bar-wrap" title="通过 ${p.acceptedCount} / 提交 ${p.submissionsCount}">
-                                  <div class="ac-bar-track">
-                                    <div class="ac-bar-fill ${rate === 100 && p.submissionsCount > 0 ? 'full' : ''}" style="width:${rate}%;"></div>
-                                  </div>
-                                  <span class="ac-bar-text">${p.submissionsCount > 0 ? `${p.acceptedCount}/${p.submissionsCount} (${rate}%)` : '暂无提交'}</span>
-                                </div>
-                              </td>
-                            </tr>
-                          `;
-                        })
-                        .join('')
-                }
-              </tbody>
+              <tbody id="prob-tbody">${renderProblemRowsHtml(state.problems)}</tbody>
             </table>
           </div>
         </div>
       </div>
     `;
 
+    const bindTagChips = () => {
+      viewRoot.querySelectorAll('[data-pick-tag]').forEach((chip) => {
+        chip.onclick = () => {
+          state.filters.tag = chip.dataset.pickTag;
+          const tagSel = document.getElementById('prob-tag-select');
+          if (tagSel) tagSel.value = state.filters.tag;
+          updateProblemRowsOnly();
+        };
+      });
+    };
+
+    const updateProblemRowsOnly = () => {
+      const { filtered: nextList, activeList: nextActive } = getFilteredProblems();
+      state.problems = nextList;
+      const tbody = document.getElementById('prob-tbody');
+      const countEl = document.getElementById('prob-count');
+      const subEl = document.getElementById('prob-list-subtitle');
+      if (tbody) tbody.innerHTML = renderProblemRowsHtml(nextList);
+      if (countEl) countEl.textContent = String(nextList.length);
+      if (subEl) {
+        subEl.textContent = nextActive
+          ? `当前题单：${nextActive.title} — ${nextActive.subtitle}`
+          : '佛山大学考研复试机试专项训练 · 完整收录 B2001–B2100 共 100 道入门经典题，每题配备 10 组真实测试点';
+      }
+      viewRoot.querySelectorAll('[data-list]').forEach((el) => el.classList.toggle('active', el.dataset.list === state.filters.listId));
+      viewRoot.querySelectorAll('[data-diff]').forEach((el) => el.classList.toggle('active', el.dataset.diff === state.filters.difficulty));
+      viewRoot.querySelectorAll('[data-status]').forEach((el) => el.classList.toggle('active', el.dataset.status === state.filters.status));
+      bindTagChips();
+    };
+
+    bindTagChips();
+
     viewRoot.querySelectorAll('[data-list]').forEach((btn) => {
       btn.onclick = () => {
         state.filters.listId = btn.dataset.list;
-        renderProblemsList();
+        updateProblemRowsOnly();
       };
     });
     viewRoot.querySelectorAll('[data-diff]').forEach((btn) => {
       btn.onclick = () => {
         state.filters.difficulty = btn.dataset.diff;
-        renderProblemsList();
+        updateProblemRowsOnly();
       };
     });
     viewRoot.querySelectorAll('[data-status]').forEach((btn) => {
       btn.onclick = () => {
         state.filters.status = btn.dataset.status;
-        renderProblemsList();
-      };
-    });
-    viewRoot.querySelectorAll('[data-pick-tag]').forEach((chip) => {
-      chip.onclick = () => {
-        state.filters.tag = chip.dataset.pickTag;
-        renderProblemsList();
+        updateProblemRowsOnly();
       };
     });
 
     const searchInput = document.getElementById('prob-search');
-    let searchTimer = null;
+    let searchComposing = false;
+    searchInput.addEventListener('compositionstart', () => { searchComposing = true; });
+    searchInput.addEventListener('compositionend', () => {
+      searchComposing = false;
+      state.filters.q = searchInput.value;
+      updateProblemRowsOnly();
+    });
     searchInput.addEventListener('input', () => {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => {
-        state.filters.q = searchInput.value;
-        renderProblemsList();
-      }, 220);
+      if (searchComposing) return;
+      state.filters.q = searchInput.value;
+      updateProblemRowsOnly();
     });
 
     document.getElementById('prob-tag-select').addEventListener('change', (e) => {
       state.filters.tag = e.target.value;
-      renderProblemsList();
+      updateProblemRowsOnly();
     });
 
     document.getElementById('btn-reset-filters').onclick = () => {
       state.filters = { listId: 'all', difficulty: 'all', tag: 'all', status: 'all', q: '' };
-      renderProblemsList();
+      searchInput.value = '';
+      document.getElementById('prob-tag-select').value = 'all';
+      updateProblemRowsOnly();
     };
 
     document.getElementById('toggle-list-tags').addEventListener('change', (e) => {
       state.showTagsInList = e.target.checked;
-      renderProblemsList();
+      updateProblemRowsOnly();
     });
   }
 
@@ -836,7 +1070,8 @@
       state.enableO2 = Boolean(state.pendingCodeRestore.enableO2);
       state.pendingCodeRestore = null;
     } else {
-      initialCode = localStorage.getItem(draftKey(p.id, langObj.id)) || langObj.template;
+      const savedDraft = localStorage.getItem(draftKey(p.id, langObj.id));
+      initialCode = savedDraft !== null ? savedDraft : langObj.template;
     }
 
     const statementHtml = `
@@ -907,13 +1142,19 @@
         </div>
       </div>
 
-      <div id="code-editor-box" class="code-editor-box ${state.editorTheme === 'light' ? 'light' : ''}">
+      <div id="code-editor-box" class="code-editor-box ${state.editorTheme === 'light' ? 'light' : ''}" style="font-size:${state.editorFontSize}px;">
         <div id="code-gutter" class="code-gutter"></div>
         <textarea id="code-textarea" class="code-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">${escHtml(initialCode)}</textarea>
       </div>
-      <div style="margin-top:6px;font-size:12px;color:var(--lg-muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <span>快捷键：<code>Ctrl/Cmd + Enter</code> 运行自测，<code>Ctrl/Cmd + Shift + Enter</code> 提交评测，代码自动本地保存</span>
-        <span id="code-char-count">${initialCode.length} 字符</span>
+      <div class="editor-statusbar">
+        <span>快捷键：<code>Ctrl/Cmd+Enter</code> 自测 · <code>Ctrl/Cmd+Shift+Enter</code> 提交 · <code>Ctrl/Cmd+S</code> 保存 · 支持 <code>Ctrl/Cmd+Z</code> 撤销</span>
+        <div class="editor-status-right">
+          <span id="code-cursor-pos">行 1, 列 1</span>
+          <span id="code-char-count">${initialCode.length} 字符</span>
+          <div class="fontsize-group" title="调整编辑器字号">
+            ${[13, 14, 16].map((sz) => `<button type="button" class="fontsize-btn ${state.editorFontSize === sz ? 'active' : ''}" data-ed-font="${sz}">${sz}px</button>`).join('')}
+          </div>
+        </div>
       </div>
 
       <div class="selftest-panel" id="selftest-panel">
@@ -1043,6 +1284,7 @@
               <span style="font-family:var(--font-mono);opacity:0.9;">${p.id}</span>
               <span>${escHtml(p.title)}</span>
               <span class="diff-badge ${diffClass(p.difficulty)}">${escHtml(p.difficulty)}</span>
+              ${p.userStatus === 'AC' ? '<span class="verdict-pill v-AC" style="font-size:12px;">✓ 已通过</span>' : ''}
             </h1>
             <div class="lg-banner-actions">
               <button class="btn btn-primary" id="banner-btn-submit">提交答案</button>
@@ -1200,6 +1442,11 @@
     textarea.addEventListener('input', saveDraft);
 
     async function doSelfTest(expectedSampleOutput = null) {
+      if (!textarea.value.trim()) {
+        showToast('请先编写代码再运行自测', 'err');
+        textarea.focus();
+        return;
+      }
       const btn = document.getElementById('btn-selftest-go');
       const outEl = document.getElementById('selftest-out');
       const metaEl = document.getElementById('selftest-meta');
@@ -1250,6 +1497,11 @@
     }
 
     async function doSubmit() {
+      if (!textarea.value.trim()) {
+        showToast('请先编写代码再提交答案', 'err');
+        textarea.focus();
+        return;
+      }
       if (!state.bootstrap?.currentUser) {
         openAuthModal('register', () => doSubmit());
         showToast('请先注册或登录账号，即可提交并独立保存你的 AC 进度', 'err');
@@ -1286,7 +1538,24 @@
       }
     }
 
-    const editorApi = attachCodeEditor(textarea, gutter, () => doSelfTest(), () => doSubmit());
+    const cursorPosEl = document.getElementById('code-cursor-pos');
+    const editorApi = attachCodeEditor(textarea, gutter, () => doSelfTest(), () => doSubmit(), {
+      onCursorChange: (line, col, len) => {
+        if (cursorPosEl) cursorPosEl.textContent = `行 ${line}, 列 ${col}`;
+        if (charCount) charCount.textContent = `${len} 字符`;
+      },
+      onSaveShortcut: () => {
+        saveDraft();
+        showToast('代码草稿已保存到本地', 'ok');
+      }
+    });
+
+    viewRoot.querySelectorAll('[data-ed-font]').forEach((btn) => {
+      btn.onclick = () => {
+        applyEditorFontSize(editorBox, Number(btn.dataset.edFont));
+        viewRoot.querySelectorAll('[data-ed-font]').forEach((b) => b.classList.toggle('active', b === btn));
+      };
+    });
 
     langSel.addEventListener('change', () => {
       const nextLang = getLangObj(langSel.value);
@@ -1297,6 +1566,7 @@
       const saved = localStorage.getItem(draftKey(p.id, nextLang.id));
       textarea.value = saved !== null ? saved : nextLang.template;
       editorApi.syncLines();
+      editorApi.reportCursor();
       saveDraft();
     });
 
@@ -1307,8 +1577,12 @@
 
     document.getElementById('btn-load-template').onclick = () => {
       const cur = getLangObj(langSel.value);
+      if (textarea.value.trim() && textarea.value !== cur.template) {
+        if (!confirm(`确定要清空当前代码并重置为 ${cur.shortName} 默认模板吗？`)) return;
+      }
       textarea.value = cur.template;
       editorApi.syncLines();
+      editorApi.reportCursor();
       saveDraft();
       showToast(`已重置为 ${cur.shortName} 默认模板`);
     };
@@ -1343,6 +1617,7 @@
         const s = p.samples[Number(btn.dataset.loadSample)];
         if (!state.splitMode) activateClassicTab('code');
         document.getElementById('selftest-in').value = s.input;
+        document.getElementById('selftest-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         doSelfTest(s.output);
       };
     });
@@ -1664,8 +1939,8 @@
     document.getElementById('rec-filter-status').onchange = doFilter;
     const mineCheck = document.getElementById('rec-filter-mine');
     if (mineCheck) mineCheck.onchange = doFilter;
-    document.getElementById('rec-filter-pid').addEventListener('keydown', (e) => { if (e.key === 'Enter') doFilter(); });
-    document.getElementById('rec-filter-user').addEventListener('keydown', (e) => { if (e.key === 'Enter') doFilter(); });
+    document.getElementById('rec-filter-pid').addEventListener('keydown', (e) => { if (!e.isComposing && e.keyCode !== 229 && e.key === 'Enter') doFilter(); });
+    document.getElementById('rec-filter-user').addEventListener('keydown', (e) => { if (!e.isComposing && e.keyCode !== 229 && e.key === 'Enter') doFilter(); });
 
     const clearBtn = document.getElementById('btn-clear-records');
     if (clearBtn) {
@@ -1953,14 +2228,15 @@
   function renderOnlineIde() {
     const langs = state.bootstrap.languages;
     const langObj = getLangObj(state.preferredLang);
-    const saved = localStorage.getItem(`fsu_oj_ide_${langObj.id}`) || langObj.template;
+    const savedRaw = localStorage.getItem(`fsu_oj_ide_${langObj.id}`);
+    const saved = savedRaw !== null ? savedRaw : langObj.template;
 
     viewRoot.innerHTML = `
       <section class="lg-banner">
         <div class="lg-banner-inner">
           <div>
             <h1 class="lg-banner-title">在线 IDE</h1>
-            <div class="lg-banner-sub">自由编写、编译并运行 C / C++14 / C++17 / C++20 (O2) / Python 3 / JavaScript 代码，即时查看输出、耗时与内存</div>
+            <div class="lg-banner-sub">自由编写、编译并运行 C / C++14 / C++17 / C++20 (O2) / Python 3 / JavaScript / Java 代码，即时查看输出、耗时与内存</div>
           </div>
         </div>
       </section>
@@ -1984,13 +2260,24 @@
                 </label>
               </div>
               <div class="editor-toolbar-right">
+                <button class="btn btn-outline btn-sm" id="ide-theme">${state.editorTheme === 'dark' ? '浅色编辑器' : '深色编辑器'}</button>
                 <button class="btn btn-outline btn-sm" id="ide-reset">载入模板</button>
                 <button class="btn btn-success" id="ide-run">运行代码 (Ctrl+Enter)</button>
               </div>
             </div>
-            <div class="code-editor-box ${state.editorTheme === 'light' ? 'light' : ''}" style="min-height:460px;">
+            <div id="ide-editor-box" class="code-editor-box ${state.editorTheme === 'light' ? 'light' : ''}" style="min-height:460px;font-size:${state.editorFontSize}px;">
               <div id="ide-gutter" class="code-gutter"></div>
-              <textarea id="ide-code" class="code-textarea" style="min-height:460px;" spellcheck="false">${escHtml(saved)}</textarea>
+              <textarea id="ide-code" class="code-textarea" style="min-height:460px;" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">${escHtml(saved)}</textarea>
+            </div>
+            <div class="editor-statusbar">
+              <span>快捷键：<code>Ctrl/Cmd+Enter</code> 运行 · <code>Ctrl/Cmd+S</code> 保存 · 支持 <code>Ctrl/Cmd+Z</code> 撤销</span>
+              <div class="editor-status-right">
+                <span id="ide-cursor-pos">行 1, 列 1</span>
+                <span id="ide-char-count">${saved.length} 字符</span>
+                <div class="fontsize-group" title="调整编辑器字号">
+                  ${[13, 14, 16].map((sz) => `<button type="button" class="fontsize-btn ${state.editorFontSize === sz ? 'active' : ''}" data-ide-font="${sz}">${sz}px</button>`).join('')}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -2014,10 +2301,18 @@
 
     const codeEl = document.getElementById('ide-code');
     const gutterEl = document.getElementById('ide-gutter');
+    const editorBox = document.getElementById('ide-editor-box');
     const langSel = document.getElementById('ide-lang');
     const o2El = document.getElementById('ide-o2');
+    const cursorEl = document.getElementById('ide-cursor-pos');
+    const charEl = document.getElementById('ide-char-count');
 
     const runIde = async () => {
+      if (!codeEl.value.trim()) {
+        showToast('请先编写代码再运行', 'err');
+        codeEl.focus();
+        return;
+      }
       const btn = document.getElementById('ide-run');
       const outEl = document.getElementById('ide-stdout');
       const metaEl = document.getElementById('ide-status-meta');
@@ -2050,19 +2345,46 @@
       }
     };
 
-    const ed = attachCodeEditor(codeEl, gutterEl, runIde, runIde);
+    const ed = attachCodeEditor(codeEl, gutterEl, runIde, runIde, {
+      onCursorChange: (line, col, len) => {
+        if (cursorEl) cursorEl.textContent = `行 ${line}, 列 ${col}`;
+        if (charEl) charEl.textContent = `${len} 字符`;
+      },
+      onSaveShortcut: () => {
+        localStorage.setItem(`fsu_oj_ide_${langSel.value}`, codeEl.value);
+        showToast('IDE 代码草稿已保存到本地', 'ok');
+      }
+    });
     codeEl.addEventListener('input', () => localStorage.setItem(`fsu_oj_ide_${langSel.value}`, codeEl.value));
     langSel.addEventListener('change', () => {
       const l = getLangObj(langSel.value);
       state.preferredLang = l.id;
       localStorage.setItem('fsu_oj_lang', l.id);
       o2El.disabled = !l.supportsO2;
-      codeEl.value = localStorage.getItem(`fsu_oj_ide_${l.id}`) || l.template;
+      const sv = localStorage.getItem(`fsu_oj_ide_${l.id}`);
+      codeEl.value = sv !== null ? sv : l.template;
       ed.syncLines();
+      ed.reportCursor();
+    });
+    document.getElementById('ide-theme').onclick = (e) => {
+      state.editorTheme = state.editorTheme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('fsu_oj_theme', state.editorTheme);
+      editorBox.classList.toggle('light', state.editorTheme === 'light');
+      e.target.textContent = state.editorTheme === 'dark' ? '浅色编辑器' : '深色编辑器';
+    };
+    viewRoot.querySelectorAll('[data-ide-font]').forEach((btn) => {
+      btn.onclick = () => {
+        applyEditorFontSize(editorBox, Number(btn.dataset.ideFont));
+        viewRoot.querySelectorAll('[data-ide-font]').forEach((b) => b.classList.toggle('active', b === btn));
+      };
     });
     document.getElementById('ide-reset').onclick = () => {
-      codeEl.value = getLangObj(langSel.value).template;
+      const tpl = getLangObj(langSel.value).template;
+      if (codeEl.value.trim() && codeEl.value !== tpl && !confirm('确定要覆盖当前代码并载入默认模板吗？')) return;
+      codeEl.value = tpl;
+      localStorage.setItem(`fsu_oj_ide_${langSel.value}`, codeEl.value);
       ed.syncLines();
+      ed.reportCursor();
     };
     document.getElementById('ide-run').onclick = runIde;
   }

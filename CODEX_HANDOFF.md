@@ -15,6 +15,7 @@
   - 完整内置洛谷入门题库 **`B2001`–`B2100` 共 100 题 × 10 组真实测试点（1,000 组 `.in`/`.out`）**，含可折叠解题思路与 C++17 / Python 3 参考代码，全部回归实测 100/100 AC。
   - **7 种编程语言真实编译评测**：`C++17 (GCC)`、`C++20 (GCC)`、`C++14 (GCC)`、`C (GCC 11)`（均支持 O2 开关）、`Python 3`、`JavaScript (Node.js)`、`Java (OpenJDK 17)`。
   - **20 人并发多人版**：注册/登录（首个注册账号自动成为 `admin`，其余为 `student`）、个人 AC 进度与模拟赛数据隔离、跨用户源代码隐私保护、过题排行榜（`#/ranklist`）、7 个题单、3 套限时 IOI 模拟赛、在线自测与独立 IDE、4 路并发评测池（3090 实机 20 人同时提交压测总耗时 12.46s，人均 0.62s）。
+  - **独立管理员后台系统（`#/admin`）**：严格校验服务端 `role === 'admin'`，包含 6 个模块——概览与系统设置（3090 节点 CPU/内存/评测池监控、全站顶部公告、自助注册开关、考试防剧透隐藏题解开关、他人源码隐私开关）、考生管理（搜索筛选、单个创建、批量导入考生、改角色、禁用/启用、重置密码、清空进度、删除）、题库与测试点管理（在线编辑任意题目与 `.in`/`.out` 测试点、新建题目、JSON 批量导入、删除自定义题）、模拟赛管理（新建/删除试卷、全员场次监控与强制交卷）、提交审计（查阅任意考生代码、重测、删除）、操作审计日志，以及成绩 CSV（UTF-8 BOM）导出与脱敏 JSON 数据备份。
   - **性能优化**：后端 Gzip 压缩 + 静态资源内存缓存 + ETag；前端首屏通过 `/api/bootstrap?full=1`（Gzip 仅 37 KB）预加载全部 100 题，切题/筛选/搜索 0ms 响应。
 
 ---
@@ -59,7 +60,7 @@
    - `haoxiongdi` 无免密 `sudo`，工具链均安装在 `~/fsu-luogu-oj/.tools/env/bin`。
    - 编译并运行 C++ 程序时必须导出 `LD_LIBRARY_PATH="$HOME/fsu-luogu-oj/.tools/env/lib:${LD_LIBRARY_PATH:-}"`（否则找不到 conda-forge 的 `libstdc++.so.6`）。
    - 该机 SSHD 配置了 `AllowTcpForwarding no`，因此不能从外部 `ssh -L` 转发进来；外连广州机反向隧道工作正常。
-   - **切勿在未备份的情况下删除 `~/fsu-luogu-oj/data/store/users.json`、`submissions.json`、`mock_sessions.json`、`.auth_secret`**（包含线上真实考生账号与做题记录）。
+   - **切勿在未备份的情况下删除 `~/fsu-luogu-oj/data/store/users.json`、`submissions.json`、`mock_sessions.json`、`settings.json`、`audit_logs.json`、`.auth_secret`**（包含线上真实考生账号、平台配置、审计日志与做题记录）。
 
 ---
 
@@ -69,14 +70,16 @@
 fsu-luogu-oj/
 ├── server/
 │   ├── index.js          # 零外部依赖 HTTP 服务、Gzip、静态内存缓存、4 路并发评测池、鉴权与限流
-│   ├── store.js          # 用户认证 (scrypt + HMAC-SHA256)、原子 JSON 持久化、排行榜、题目与模拟赛存储
+│   ├── admin.js          # 管理员后台 API 路由 (/api/admin/*)，严格强制 role === 'admin' 权限校验
+│   ├── store.js          # 用户认证 (scrypt + HMAC-SHA256)、原子 JSON 持久化、系统设置、操作日志、排行榜、题目与模拟赛存储
 │   └── judge.js          # 7 语言编译执行引擎、标准与浮点 Special Judge、连续 3 次 TLE 快跳保护
 ├── judge/
 │   ├── runner.c          # POSIX C 子进程沙箱计量器（wall/cpu ms、maxRssKb、RLIMIT_FSIZE/CORE/NOFILE/CPU、进程组强杀）
 │   └── include/bits/stdc++.h  # 仅 macOS Apple Clang 兼容用；Linux 使用系统/GCC 原生 <bits/stdc++.h>
 ├── public/
-│   ├── index.html        # 仿洛谷 SPA 外壳与登录/注册弹窗
-│   ├── styles.css        # 仿洛谷视觉体系（难度色标、5×2 彩色测试点矩阵、排行榜、响应式）
+│   ├── index.html        # SPA 外壳、全站公告条与登录/注册弹窗
+│   ├── styles.css        # 前端视觉体系（难度色标、5×2 彩色测试点矩阵、排行榜、管理员后台、响应式）
+│   ├── admin.js          # 管理员后台独立前端模块 (#/admin，6 大管理视图与权限门禁)
 │   └── app.js            # 哈希路由、离线 LaTeX 数学渲染、代码编辑器、0ms 本地题库筛选、鉴权与排行榜
 ├── scripts/
 │   ├── b2001_b2025.js ~ b2076_b2100.js  # B2001–B2100 100 题定义、参考代码与确定性测试点生成器
@@ -144,7 +147,7 @@ ssh ubuntu@42.193.187.46 'rm -f /home/ubuntu/programs/nginx/nginx/conf.d/oj.ltw2
 ## 5. 后续建议迭代方向（供 Codex 接着开发）
 
 1. **题库扩充**：继续补充洛谷 `B2101`–`B2148`（字符串、函数、结构体、递归专题）及佛山大学历年复试高频题（如 BFS 迷宫、岛屿数量、结构体多关键字排序、括号栈、进制转换），并补充更多套限时模拟赛卷。
-2. **管理员后台增强**：在前端「加题」页扩展管理员功能——支持批量导入 ZIP/JSON 测试点、查看考生列表、重置忘记密码的考生密码、一键导出成绩 CSV。
+2. **管理员后台后续扩展**：目前已上线完整后台系统（`#/admin`）；后续可按需增加 ZIP 压缩包测试点上传、题目级查重对比、或按模拟赛维度单独导出 Excel 成绩表。
 3. **代码编辑器体验升级**：接入离线打包的 CodeMirror 6（支持 C++/Python/Java/JS 语法高亮、括号自动补全与折叠），保持零外部 CDN 依赖。
 4. **流式评测进度反馈**：将 `POST /api/submit` 升级为先返回 `recordId` + SSE 推送每个测试点 `#1`–`#10` 实时变色效果（更贴近洛谷真实跳动评测体验）。
 5. **数据持久化与定时备份**：在 3090 配置每日定时备份 `~/fsu-luogu-oj/data/store/`，若后续并发超过 100 人可将 JSON 存储平滑迁移至 Node 22 内置 `node:sqlite`。

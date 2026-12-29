@@ -314,6 +314,17 @@
     document.getElementById('auth-modal-title').textContent = isReg
       ? '注册新账号 · 佛山大学复试机试平台'
       : '账号登录 · 佛山大学复试机试平台';
+    const regClosed =
+      isReg &&
+      state.bootstrap &&
+      (state.bootstrap.registeredUsersCount || 0) > 0 &&
+      state.bootstrap.settings?.allowRegistration === false;
+    const tipEl = document.getElementById('auth-tip');
+    if (tipEl) {
+      tipEl.textContent = regClosed
+        ? '管理员当前已关闭自助注册，请联系老师或管理员在后台为您开通账号。'
+        : '提示：系统首个注册账号自动成为管理员，其余同学为考生账号，各自独立保存 AC 进度与模拟赛成绩。';
+    }
   }
 
   function initAuthModal() {
@@ -378,6 +389,7 @@
         <span>👤 ${escHtml(u.nickname)}</span>
         ${u.role === 'admin' ? '<span class="role-tag">管理员</span>' : ''}
       </span>
+      ${u.role === 'admin' ? '<a class="btn btn-primary btn-sm" href="#/admin">后台管理</a>' : ''}
       <button class="btn btn-outline btn-sm" id="btn-logout">退出</button>
     `;
     document.getElementById('btn-logout').onclick = async () => {
@@ -416,6 +428,7 @@
       alert(`服务器评测环境状态：\n\n${msg}`);
     };
     renderTopbarAuth();
+    renderAnnouncementBar();
     // Sync active mock session from server if exists
     if (state.activeMockSession) {
       const found = (b.mockSessions || []).find((s) => s.id === state.activeMockSession.id);
@@ -428,6 +441,19 @@
       }
     }
     renderMockBanner();
+  }
+
+  function renderAnnouncementBar() {
+    const bar = document.getElementById('site-announcement-bar');
+    if (!bar) return;
+    const msg = (state.bootstrap?.settings?.announcement || '').trim();
+    if (!msg) {
+      bar.classList.add('hidden');
+      bar.textContent = '';
+      return;
+    }
+    bar.classList.remove('hidden');
+    bar.innerHTML = `<span>📢 平台公告：</span><span>${escHtml(msg)}</span>`;
   }
 
   function renderMockBanner() {
@@ -536,9 +562,9 @@
     } else if (section === 'ranklist') {
       setActiveNav('ranklist');
       await renderRanklist();
-    } else if (section === 'manage') {
-      setActiveNav('manage');
-      renderManageProblems();
+    } else if (section === 'admin' || section === 'manage') {
+      setActiveNav('admin');
+      renderAdminView();
     } else {
       setActiveNav('problems');
       await renderProblemsList();
@@ -918,7 +944,14 @@
       <div id="inline-judge-preview" class="hidden" style="margin-top:14px;"></div>
     `;
 
-    const solutionHtml = `
+    const solutionHtml =
+      p.solution === null
+        ? `<div style="text-align:center;padding:30px 18px;">
+            <div style="font-size:28px;margin-bottom:8px;">🔒</div>
+            <div style="font-weight:700;margin-bottom:6px;">管理员已开启考试防剧透模式</div>
+            <div style="font-size:13px;color:var(--lg-muted);">当前暂不向考生展示参考题解与标程，请独立完成作答。</div>
+          </div>`
+        : `
       <div id="solution-gate" style="text-align:center;padding:24px;">
         <p style="color:var(--lg-muted);margin-bottom:12px;">建议先独立思考并编写代码；如果遇到卡壳，可展开查看解题思路与 C++ / Python 参考实现。</p>
         <button class="btn btn-outline" id="btn-reveal-solution">展开参考题解与 AC 代码</button>
@@ -2034,133 +2067,25 @@
     document.getElementById('ide-run').onclick = runIde;
   }
 
-  // ==================== View 8: Custom Problem Importer / Manager ====================
-  function renderManageProblems() {
-    viewRoot.innerHTML = `
-      <section class="lg-banner">
-        <div class="lg-banner-inner">
-          <div>
-            <h1 class="lg-banner-title">自定义题库管理与导入</h1>
-            <div class="lg-banner-sub">录入复试真题或自定义练习题，并添加多组 .in/.out 测试点</div>
-          </div>
-        </div>
-      </section>
-
-      <div class="lg-container">
-        <div class="lg-card">
-          <div class="lg-card-title">录入新题目</div>
-          <form id="create-prob-form" style="display:flex;flex-direction:column;gap:12px;">
-            <div style="display:grid;grid-template-columns:160px 1fr 140px 140px;gap:10px;">
-              <div>
-                <label style="font-size:12px;font-weight:600;">题号 *</label>
-                <input id="cp-id" class="input-control" style="width:100%;" placeholder="如 B2101" required />
-              </div>
-              <div>
-                <label style="font-size:12px;font-weight:600;">题目名称 *</label>
-                <input id="cp-title" class="input-control" style="width:100%;" placeholder="如 字符串统计" required />
-              </div>
-              <div>
-                <label style="font-size:12px;font-weight:600;">难度</label>
-                <select id="cp-diff" class="select-control" style="width:100%;">
-                  <option value="入门">入门</option>
-                  <option value="普及−">普及−</option>
-                  <option value="普及/提高−">普及/提高−</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:12px;font-weight:600;">时间限制 (ms)</label>
-                <input id="cp-tl" type="number" class="input-control" style="width:100%;" value="1000" />
-              </div>
-            </div>
-
-            <div>
-              <label style="font-size:12px;font-weight:600;">算法标签（逗号分隔）</label>
-              <input id="cp-tags" class="input-control" style="width:100%;" value="佛大高频, 自定义题目" />
-            </div>
-
-            <div>
-              <label style="font-size:12px;font-weight:600;">题目描述 *</label>
-              <textarea id="cp-desc" class="selftest-area" style="min-height:90px;" placeholder="支持 Markdown 与 $LaTeX$ 数学符号..." required></textarea>
-            </div>
-
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-              <div>
-                <label style="font-size:12px;font-weight:600;">输入格式</label>
-                <textarea id="cp-in-fmt" class="selftest-area" style="min-height:60px;" placeholder="说明输入格式..."></textarea>
-              </div>
-              <div>
-                <label style="font-size:12px;font-weight:600;">输出格式</label>
-                <textarea id="cp-out-fmt" class="selftest-area" style="min-height:60px;" placeholder="说明输出格式..."></textarea>
-              </div>
-            </div>
-
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <label style="font-size:13px;font-weight:700;">测试点数据（第 1 组同时作为样例显示）</label>
-                <button type="button" class="btn btn-outline btn-sm" id="btn-add-tc-row">+ 添加测试点</button>
-              </div>
-              <div id="cp-tc-rows" style="display:flex;flex-direction:column;gap:8px;"></div>
-            </div>
-
-            <div>
-              <button type="submit" class="btn btn-primary">保存到本地题库</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    `;
-
-    const tcRowsEl = document.getElementById('cp-tc-rows');
-    const addTcRow = (inVal = '', outVal = '') => {
-      const idx = tcRowsEl.children.length + 1;
-      const row = document.createElement('div');
-      row.className = 'selftest-grid';
-      row.innerHTML = `
-        <textarea class="selftest-area tc-in" style="min-height:64px;" placeholder="测试点 #${idx} 输入 (.in)">${escHtml(inVal)}</textarea>
-        <textarea class="selftest-area tc-out" style="min-height:64px;" placeholder="测试点 #${idx} 期望输出 (.out)">${escHtml(outVal)}</textarea>
-      `;
-      tcRowsEl.appendChild(row);
-    };
-    addTcRow();
-    addTcRow();
-
-    document.getElementById('btn-add-tc-row').onclick = () => addTcRow();
-
-    document.getElementById('create-prob-form').onsubmit = async (e) => {
-      e.preventDefault();
-      const tcs = [];
-      tcRowsEl.querySelectorAll('.selftest-grid').forEach((row) => {
-        const input = row.querySelector('.tc-in').value;
-        const output = row.querySelector('.tc-out').value;
-        if (input.trim() || output.trim()) tcs.push({ input, output });
+  // ==================== View 8: Admin Dashboard ====================
+  function renderAdminView() {
+    if (typeof window.renderAdminDashboard === 'function') {
+      window.renderAdminDashboard({
+        viewRoot,
+        state,
+        api,
+        escHtml,
+        showToast,
+        formatTime,
+        formatMem,
+        diffClass,
+        navigate,
+        refreshBootstrap,
+        openAuthModal
       });
-      if (!tcs.length) {
-        showToast('请至少填写一组测试点数据', 'err');
-        return;
-      }
-      try {
-        const { problem } = await api('/api/problems', {
-          method: 'POST',
-          body: JSON.stringify({
-            id: document.getElementById('cp-id').value.trim(),
-            title: document.getElementById('cp-title').value.trim(),
-            difficulty: document.getElementById('cp-diff').value,
-            timeLimitMs: Number(document.getElementById('cp-tl').value) || 1000,
-            tags: document.getElementById('cp-tags').value.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
-            description: document.getElementById('cp-desc').value,
-            inputFormat: document.getElementById('cp-in-fmt').value,
-            outputFormat: document.getElementById('cp-out-fmt').value,
-            testCases: tcs
-          })
-        });
-        await refreshBootstrap();
-        if (submission) state.lastSubmissionCache = submission;
-        showToast(`题目 ${problem.id} 已保存！`, 'ok');
-        navigate(`#/problem/${problem.id}`);
-      } catch (err) {
-        showToast(err.message, 'err');
-      }
-    };
+    } else {
+      viewRoot.innerHTML = `<div class="lg-container"><div class="lg-card">管理员模块加载失败，请刷新页面重试。</div></div>`;
+    }
   }
 
   // ==================== Global Event Wiring ====================

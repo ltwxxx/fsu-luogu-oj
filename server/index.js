@@ -7,6 +7,7 @@ const { URL } = require('url');
 
 const store = require('./store');
 const { LANGUAGES, LANG_MAP, judgeSubmission, runCustomCode } = require('./judge');
+const { handleAdminRoute } = require('./admin');
 
 const PORT = Number(process.env.PORT) || 7860;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -221,6 +222,24 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/api/')) {
       const currentUser = getCurrentUser(req);
 
+      // ---- Admin Backend APIs (/api/admin/*) ----
+      if (pathname.startsWith('/api/admin/')) {
+        await handleAdminRoute({
+          req,
+          res,
+          pathname,
+          searchParams,
+          currentUser,
+          store,
+          judgePool,
+          LANGUAGES,
+          judgeSubmission,
+          sendJson,
+          readJsonBody
+        });
+        return;
+      }
+
       // ---- Auth APIs ----
       if (req.method === 'GET' && pathname === '/api/auth/me') {
         return sendJson(res, 200, { user: currentUser }, req);
@@ -230,18 +249,26 @@ const server = http.createServer(async (req, res) => {
         if (!checkRateLimit(`reg:${getClientIp(req)}`, 60)) {
           return sendJson(res, 429, { error: '注册操作过于频繁，请稍后再试' }, req);
         }
-        const body = await readJsonBody(req);
-        const { user, token } = store.registerUser(body);
-        return sendJson(res, 201, { user, token }, req, { 'Set-Cookie': makeAuthCookie(token) });
+        try {
+          const body = await readJsonBody(req);
+          const { user, token } = store.registerUser(body);
+          return sendJson(res, 201, { user, token }, req, { 'Set-Cookie': makeAuthCookie(token) });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message || '注册失败' }, req);
+        }
       }
 
       if (req.method === 'POST' && pathname === '/api/auth/login') {
         if (!checkRateLimit(`login:${getClientIp(req)}`, 120)) {
           return sendJson(res, 429, { error: '登录尝试过于频繁，请稍后再试' }, req);
         }
-        const body = await readJsonBody(req);
-        const { user, token } = store.loginUser(body);
-        return sendJson(res, 200, { user, token }, req, { 'Set-Cookie': makeAuthCookie(token) });
+        try {
+          const body = await readJsonBody(req);
+          const { user, token } = store.loginUser(body);
+          return sendJson(res, 200, { user, token }, req, { 'Set-Cookie': makeAuthCookie(token) });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message || '登录失败' }, req);
+        }
       }
 
       if (req.method === 'POST' && pathname === '/api/auth/logout') {
@@ -265,6 +292,8 @@ const server = http.createServer(async (req, res) => {
         });
 
         const problemsList = store.listProblems({}, uid);
+        const settings = store.getSettings();
+        const hideSolutions = !settings.allowSolutions && currentUser?.role !== 'admin';
         const fullMap = {};
         if (searchParams.get('full') === '1') {
           const allIds = problemsList.map((p) => p.id);
@@ -274,6 +303,7 @@ const server = http.createServer(async (req, res) => {
             const u = userStats.get(pid) || { bestScore: -1, status: 'NONE' };
             fullMap[pid] = {
               ...p,
+              solution: hideSolutions ? null : p.solution,
               userStatus: u.status,
               bestScore: u.bestScore,
               submissionsCount: g.total,
@@ -290,6 +320,7 @@ const server = http.createServer(async (req, res) => {
           {
             siteName: '佛山大学复试机试模拟平台',
             currentUser,
+            settings,
             registeredUsersCount: store.users.length,
             totalProblems: store.problems.size,
             solvedCount,
@@ -341,9 +372,14 @@ const server = http.createServer(async (req, res) => {
         if (currentUser.role !== 'admin') {
           return sendJson(res, 403, { error: '仅管理员（首位注册账号）可向题库新增题目' }, req);
         }
-        const body = await readJsonBody(req);
-        const created = store.createCustomProblem(body);
-        return sendJson(res, 201, { problem: created }, req);
+        try {
+          const body = await readJsonBody(req, 4 * 1024 * 1024);
+          const created = store.createCustomProblem(body);
+          store.addAuditLog(currentUser, '新建自定义题目', `${created.id} ${created.title}`);
+          return sendJson(res, 201, { problem: created }, req);
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message || '创建题目失败' }, req);
+        }
       }
 
       const probMatch = /^\/api\/problems\/([A-Za-z0-9_-]+)$/.exec(pathname);
@@ -356,12 +392,14 @@ const server = http.createServer(async (req, res) => {
           const u = store.getUserStatsMap(currentUser?.id || null).get(pid) || { bestScore: -1, status: 'NONE' };
           const allIds = store.listProblems({}, null).map((p) => p.id);
           const idx = allIds.indexOf(pid);
+          const hideSolutions = !store.getSettings().allowSolutions && currentUser?.role !== 'admin';
           return sendJson(
             res,
             200,
             {
               problem: {
                 ...problem,
+                solution: hideSolutions ? null : problem.solution,
                 userStatus: u.status,
                 bestScore: u.bestScore,
                 submissionsCount: g.total,
@@ -378,6 +416,7 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 403, { error: '仅管理员可删除自定义题目' }, req);
           }
           store.deleteCustomProblem(pid);
+          store.addAuditLog(currentUser, '删除自定义题目', pid);
           return sendJson(res, 200, { ok: true }, req);
         }
       }
@@ -464,7 +503,10 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && subMatch) {
         const sub = store.getSubmission(subMatch[1]);
         if (!sub) return sendJson(res, 404, { error: '评测记录不存在' }, req);
-        const canViewCode = Boolean(currentUser && (currentUser.id === sub.userId || currentUser.role === 'admin'));
+        const allowOthers = store.getSettings().allowViewOthersCode;
+        const canViewCode = Boolean(
+          allowOthers || (currentUser && (currentUser.id === sub.userId || currentUser.role === 'admin'))
+        );
         const safeSub = {
           ...sub,
           canViewCode,

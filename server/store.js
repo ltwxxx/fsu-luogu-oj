@@ -10,7 +10,16 @@ const SUBMISSIONS_FILE = path.join(STORE_DIR, 'submissions.json');
 const MOCK_SESSIONS_FILE = path.join(STORE_DIR, 'mock_sessions.json');
 const TRAINING_LISTS_FILE = path.join(STORE_DIR, 'training_lists.json');
 const MOCK_EXAMS_FILE = path.join(STORE_DIR, 'mock_exams.json');
+const SETTINGS_FILE = path.join(STORE_DIR, 'settings.json');
+const AUDIT_LOGS_FILE = path.join(STORE_DIR, 'audit_logs.json');
 const AUTH_SECRET_FILE = path.join(STORE_DIR, '.auth_secret');
+
+const DEFAULT_SETTINGS = {
+  announcement: '',
+  allowRegistration: true,
+  allowSolutions: true,
+  allowViewOthersCode: false
+};
 
 fs.mkdirSync(PROBLEMS_DIR, { recursive: true });
 fs.mkdirSync(STORE_DIR, { recursive: true });
@@ -96,6 +105,8 @@ class Store {
     this.users = [];
     this.submissions = [];
     this.mockSessions = [];
+    this.settings = { ...DEFAULT_SETTINGS };
+    this.auditLogs = [];
     this.nextRecordId = 100001;
     this.reload();
   }
@@ -123,8 +134,52 @@ class Store {
     this.users = readJsonSafe(USERS_FILE, []);
     this.submissions = readJsonSafe(SUBMISSIONS_FILE, []);
     this.mockSessions = readJsonSafe(MOCK_SESSIONS_FILE, []);
+    this.settings = { ...DEFAULT_SETTINGS, ...readJsonSafe(SETTINGS_FILE, {}) };
+    this.auditLogs = readJsonSafe(AUDIT_LOGS_FILE, []);
     const maxId = this.submissions.reduce((m, s) => Math.max(m, Number(s.recordNum || 0)), 100000);
     this.nextRecordId = maxId + 1;
+  }
+
+  // ==================== Settings & Audit Log ====================
+  getSettings() {
+    return { ...this.settings };
+  }
+
+  updateSettings(patch, adminUser) {
+    if (typeof patch.announcement === 'string') {
+      this.settings.announcement = patch.announcement.trim().slice(0, 300);
+    }
+    if (typeof patch.allowRegistration === 'boolean') {
+      this.settings.allowRegistration = patch.allowRegistration;
+    }
+    if (typeof patch.allowSolutions === 'boolean') {
+      this.settings.allowSolutions = patch.allowSolutions;
+    }
+    if (typeof patch.allowViewOthersCode === 'boolean') {
+      this.settings.allowViewOthersCode = patch.allowViewOthersCode;
+    }
+    writeJsonAtomic(SETTINGS_FILE, this.settings);
+    this.addAuditLog(adminUser, '更新系统设置', JSON.stringify(this.settings));
+    return this.getSettings();
+  }
+
+  addAuditLog(actor, action, detail = '') {
+    const entry = {
+      id: `A${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`,
+      actorId: actor?.id || 'system',
+      actorName: actor?.nickname || actor?.username || 'system',
+      action: String(action || ''),
+      detail: String(detail || '').slice(0, 500),
+      createdAt: new Date().toISOString()
+    };
+    this.auditLogs.unshift(entry);
+    if (this.auditLogs.length > 200) this.auditLogs = this.auditLogs.slice(0, 200);
+    writeJsonAtomic(AUDIT_LOGS_FILE, this.auditLogs);
+    return entry;
+  }
+
+  getAuditLogs(limit = 100) {
+    return this.auditLogs.slice(0, limit);
   }
 
   // ==================== Auth & Users ====================
@@ -135,11 +190,15 @@ class Store {
       username: u.username,
       nickname: u.nickname || u.username,
       role: u.role || 'student',
+      disabled: Boolean(u.disabled),
       createdAt: u.createdAt
     };
   }
 
-  registerUser({ username, nickname, password }) {
+  registerUser({ username, nickname, password }, opts = {}) {
+    if (!opts.bypassGate && this.users.length > 0 && !this.settings.allowRegistration) {
+      throw new Error('管理员当前已关闭自助注册，请联系老师或管理员开通账号');
+    }
     const uname = String(username || '').trim();
     const nick = String(nickname || uname).trim().slice(0, 24) || uname;
     const pwd = String(password || '');
@@ -155,11 +214,13 @@ class Store {
     }
 
     const salt = crypto.randomBytes(16).toString('hex');
+    const role = opts.role === 'admin' || this.users.length === 0 ? 'admin' : 'student';
     const user = {
       id: `U${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`,
       username: uname,
       nickname: nick,
-      role: this.users.length === 0 ? 'admin' : 'student',
+      role,
+      disabled: false,
       salt,
       passwordHash: hashPassword(pwd, salt),
       createdAt: new Date().toISOString()
@@ -174,6 +235,7 @@ class Store {
     const pwd = String(password || '');
     const user = this.users.find((u) => u.username.toLowerCase() === uname.toLowerCase());
     if (!user) throw new Error('用户名不存在');
+    if (user.disabled) throw new Error('该账号已被管理员禁用，请联系管理员');
     const h = hashPassword(pwd, user.salt);
     const a = Buffer.from(h);
     const b = Buffer.from(user.passwordHash);
@@ -194,7 +256,82 @@ class Store {
     const payload = verifyToken(token);
     if (!payload?.uid) return null;
     const u = this.users.find((x) => x.id === payload.uid);
+    if (!u || u.disabled) return null;
     return this.sanitizeUser(u);
+  }
+
+  // ---- Admin User Operations ----
+  listUsersDetailed() {
+    const lbMap = new Map(this.getLeaderboard().map((r) => [r.userId, r]));
+    return this.users.map((u) => {
+      const lb = lbMap.get(u.id);
+      return {
+        ...this.sanitizeUser(u),
+        solvedCount: lb?.solvedCount || 0,
+        totalBestScore: lb?.totalBestScore || 0,
+        totalSubmissions: lb?.totalSubmissions || 0,
+        acRate: lb?.acRate || 0,
+        bestMockScore: lb?.bestMockScore || 0,
+        lastActiveAt: lb?.lastActiveAt || u.createdAt
+      };
+    });
+  }
+
+  adminUpdateUser(targetId, patch, actor) {
+    const user = this.users.find((u) => u.id === targetId);
+    if (!user) throw new Error('用户不存在');
+    if (typeof patch.nickname === 'string' && patch.nickname.trim()) {
+      user.nickname = patch.nickname.trim().slice(0, 24);
+    }
+    if (patch.role === 'admin' || patch.role === 'student') {
+      if (user.role === 'admin' && patch.role !== 'admin') {
+        const activeAdmins = this.users.filter((u) => u.role === 'admin' && !u.disabled);
+        if (activeAdmins.length <= 1) throw new Error('系统至少需保留一名启用状态的管理员');
+      }
+      user.role = patch.role;
+    }
+    if (typeof patch.disabled === 'boolean') {
+      if (patch.disabled && user.id === actor.id) throw new Error('不能禁用当前正在使用的管理员账号');
+      if (patch.disabled && user.role === 'admin') {
+        const activeAdmins = this.users.filter((u) => u.role === 'admin' && !u.disabled);
+        if (activeAdmins.length <= 1) throw new Error('系统至少需保留一名启用状态的管理员');
+      }
+      user.disabled = patch.disabled;
+    }
+    writeJsonAtomic(USERS_FILE, this.users);
+    this.addAuditLog(actor, '修改用户', `${user.username} -> role=${user.role}, disabled=${user.disabled}`);
+    return this.sanitizeUser(user);
+  }
+
+  adminResetPassword(targetId, newPassword, actor) {
+    const user = this.users.find((u) => u.id === targetId);
+    if (!user) throw new Error('用户不存在');
+    const pwd = String(newPassword || '');
+    if (pwd.length < 4 || pwd.length > 64) throw new Error('新密码长度需在 4-64 位之间');
+    const salt = crypto.randomBytes(16).toString('hex');
+    user.salt = salt;
+    user.passwordHash = hashPassword(pwd, salt);
+    writeJsonAtomic(USERS_FILE, this.users);
+    this.addAuditLog(actor, '重置用户密码', `target=${user.username}`);
+    return this.sanitizeUser(user);
+  }
+
+  adminDeleteUser(targetId, actor) {
+    const idx = this.users.findIndex((u) => u.id === targetId);
+    if (idx < 0) throw new Error('用户不存在');
+    const user = this.users[idx];
+    if (user.id === actor.id) throw new Error('不能删除当前登录的管理员账号');
+    if (user.role === 'admin') {
+      const activeAdmins = this.users.filter((u) => u.role === 'admin' && !u.disabled);
+      if (activeAdmins.length <= 1) throw new Error('不能删除最后一个管理员');
+    }
+    this.users.splice(idx, 1);
+    this.submissions = this.submissions.filter((s) => s.userId !== targetId);
+    this.mockSessions = this.mockSessions.filter((s) => s.userId !== targetId);
+    writeJsonAtomic(USERS_FILE, this.users);
+    writeJsonAtomic(SUBMISSIONS_FILE, this.submissions);
+    writeJsonAtomic(MOCK_SESSIONS_FILE, this.mockSessions);
+    this.addAuditLog(actor, '删除用户', `username=${user.username}`);
   }
 
   // ==================== Problems & Isolated Stats ====================
@@ -522,6 +659,158 @@ class Store {
     if (!p.isCustom) throw new Error('内置入门题库题目不可删除');
     fs.rmSync(path.join(PROBLEMS_DIR, id), { recursive: true, force: true });
     this.problems.delete(id);
+  }
+
+  getProblemWithTestCases(id) {
+    const p = this.problems.get(id);
+    if (!p) return null;
+    const tdDir = this.getProblemTestdataDir(id);
+    const testCases = [];
+    if (fs.existsSync(tdDir)) {
+      const files = fs
+        .readdirSync(tdDir)
+        .filter((f) => /^\d+\.in$/.test(f))
+        .map((f) => parseInt(f, 10))
+        .sort((a, b) => a - b);
+      for (const cid of files) {
+        const inPath = path.join(tdDir, `${cid}.in`);
+        const outPath = path.join(tdDir, `${cid}.out`);
+        const inRaw = fs.readFileSync(inPath, 'utf8');
+        const outRaw = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : '';
+        testCases.push({
+          id: cid,
+          input: inRaw.length > 50000 ? inRaw.slice(0, 50000) : inRaw,
+          output: outRaw.length > 50000 ? outRaw.slice(0, 50000) : outRaw,
+          truncated: inRaw.length > 50000 || outRaw.length > 50000
+        });
+      }
+    }
+    return { ...p, testCases };
+  }
+
+  updateProblem(id, payload) {
+    const existing = this.problems.get(id);
+    if (!existing) throw new Error('题目不存在');
+
+    const pDir = path.join(PROBLEMS_DIR, id);
+    const tdDir = path.join(pDir, 'testdata');
+    let tcCount = existing.testCaseCount;
+
+    if (Array.isArray(payload.testCases) && payload.testCases.length > 0 && !payload.keepTestCases) {
+      fs.rmSync(tdDir, { recursive: true, force: true });
+      fs.mkdirSync(tdDir, { recursive: true });
+      payload.testCases.forEach((tc, idx) => {
+        const inStr = String(tc.input ?? '');
+        const outStr = String(tc.output ?? '');
+        fs.writeFileSync(path.join(tdDir, `${idx + 1}.in`), inStr.endsWith('\n') || inStr === '' ? inStr : `${inStr}\n`, 'utf8');
+        fs.writeFileSync(path.join(tdDir, `${idx + 1}.out`), outStr.endsWith('\n') ? outStr : `${outStr}\n`, 'utf8');
+      });
+      tcCount = payload.testCases.length;
+    }
+
+    const updated = {
+      ...existing,
+      title: String(payload.title || existing.title).trim(),
+      difficulty: payload.difficulty || existing.difficulty,
+      tags: Array.isArray(payload.tags) ? payload.tags : existing.tags,
+      timeLimitMs: Math.max(200, Math.min(10000, Number(payload.timeLimitMs) || existing.timeLimitMs)),
+      memoryLimitMb: Math.max(32, Math.min(512, Number(payload.memoryLimitMb) || existing.memoryLimitMb)),
+      checker: payload.checker === 'float_tokens' ? 'float_tokens' : 'standard',
+      eps: payload.checker === 'float_tokens' ? Number(payload.eps) || 1e-4 : null,
+      background: payload.background !== undefined ? String(payload.background) : existing.background,
+      description: payload.description !== undefined ? String(payload.description) : existing.description,
+      inputFormat: payload.inputFormat !== undefined ? String(payload.inputFormat) : existing.inputFormat,
+      outputFormat: payload.outputFormat !== undefined ? String(payload.outputFormat) : existing.outputFormat,
+      hint: payload.hint !== undefined ? String(payload.hint) : existing.hint,
+      samples: Array.isArray(payload.samples) && payload.samples.length > 0 ? payload.samples : existing.samples,
+      solution: payload.solution ? { ...existing.solution, ...payload.solution } : existing.solution,
+      testCaseCount: tcCount,
+      updatedAt: new Date().toISOString()
+    };
+
+    fs.writeFileSync(path.join(pDir, 'meta.json'), JSON.stringify(updated, null, 2), 'utf8');
+    const publicCopy = { ...updated };
+    if (!publicCopy.isCustom) {
+      delete publicCopy.source;
+      delete publicCopy.luoguUrl;
+    }
+    this.problems.set(id, publicCopy);
+    return publicCopy;
+  }
+
+  // ---- Admin Mock Exam CRUD & All Sessions ----
+  createMockExam(payload, actor) {
+    const title = String(payload.title || '').trim();
+    if (!title) throw new Error('模拟赛名称不能为空');
+    const problemIds = Array.isArray(payload.problemIds)
+      ? payload.problemIds.map((s) => String(s).trim().toUpperCase()).filter((pid) => this.problems.has(pid))
+      : [];
+    if (problemIds.length === 0) throw new Error('请至少选择 1 道有效题目');
+    const exam = {
+      id: `mock-${Date.now().toString(36)}`,
+      title,
+      durationMinutes: Math.max(10, Math.min(360, Number(payload.durationMinutes) || 120)),
+      mode: 'IOI',
+      difficulty: payload.difficulty || '入门',
+      description: String(payload.description || '').trim() || '管理员创建的限时模拟考试',
+      problemIds: Array.from(new Set(problemIds)),
+      createdBy: actor?.username || 'admin',
+      createdAt: new Date().toISOString()
+    };
+    this.mockExams.push(exam);
+    writeJsonAtomic(MOCK_EXAMS_FILE, this.mockExams);
+    this.addAuditLog(actor, '创建模拟赛', `${exam.title} (${exam.problemIds.join(',')})`);
+    return exam;
+  }
+
+  deleteMockExam(id, actor) {
+    const idx = this.mockExams.findIndex((m) => m.id === id);
+    if (idx < 0) throw new Error('模拟赛不存在');
+    const [removed] = this.mockExams.splice(idx, 1);
+    writeJsonAtomic(MOCK_EXAMS_FILE, this.mockExams);
+    this.addAuditLog(actor, '删除模拟赛', removed.title);
+  }
+
+  listAllMockSessions(limit = 200) {
+    const userMap = new Map(this.users.map((u) => [u.id, u]));
+    return this.mockSessions.slice(0, limit).map((s) => {
+      const u = userMap.get(s.userId);
+      const totalScore = (s.problemIds || []).reduce((acc, pid) => acc + (s.scores?.[pid]?.score || 0), 0);
+      return {
+        ...s,
+        nickname: u?.nickname || s.username || '考生',
+        totalScore,
+        maxScore: (s.problemIds || []).length * 100
+      };
+    });
+  }
+
+  adminForceFinishMockSession(sessionId, actor) {
+    const sess = this.mockSessions.find((s) => s.id === sessionId);
+    if (!sess) throw new Error('模拟场次不存在');
+    if (!sess.finishedAt) {
+      sess.finishedAt = new Date().toISOString();
+      writeJsonAtomic(MOCK_SESSIONS_FILE, this.mockSessions);
+      this.addAuditLog(actor, '强制结束模拟赛', `${sess.username} - ${sess.examTitle}`);
+    }
+    return sess;
+  }
+
+  // ---- Admin Submission Update / Delete ----
+  updateSubmissionResult(id, judgeResult) {
+    const sub = this.submissions.find((s) => s.id === id);
+    if (!sub) throw new Error('评测记录不存在');
+    Object.assign(sub, judgeResult, { rejudgedAt: new Date().toISOString() });
+    writeJsonAtomic(SUBMISSIONS_FILE, this.submissions);
+    return sub;
+  }
+
+  deleteSubmission(id, actor) {
+    const idx = this.submissions.findIndex((s) => s.id === id);
+    if (idx < 0) throw new Error('评测记录不存在');
+    const [removed] = this.submissions.splice(idx, 1);
+    writeJsonAtomic(SUBMISSIONS_FILE, this.submissions);
+    this.addAuditLog(actor, '删除提交记录', `${removed.id} (${removed.username} ${removed.problemId})`);
   }
 
   // ==================== Per-User Mock Sessions ====================

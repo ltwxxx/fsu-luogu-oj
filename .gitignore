@@ -6,4 +6,6 @@ data/store/users.json
 data/store/.auth_secret
 data/store/submissions.json
 data/store/mock_sessions.json
+data/store/settings.json
+data/store/audit_logs.json
 *.log

@@ -200,11 +200,11 @@ class Store {
       throw new Error('管理员当前已关闭自助注册，请联系老师或管理员开通账号');
     }
     const uname = String(username || '').trim();
-    const nick = String(nickname || uname).trim().slice(0, 24) || uname;
+    const nick = String(nickname || uname).trim().slice(0, 32) || uname;
     const pwd = String(password || '');
 
-    if (!/^[\u4e00-\u9fa5A-Za-z0-9_.-]{2,20}$/.test(uname)) {
-      throw new Error('用户名需为 2-20 位中英文、数字或下划线');
+    if (!/^[\u4e00-\u9fa5A-Za-z0-9_.@-]{2,64}$/.test(uname)) {
+      throw new Error('用户名需为 2-64 位中英文、数字、邮箱或常用符号（_ . @ -）');
     }
     if (pwd.length < 4 || pwd.length > 64) {
       throw new Error('密码长度需在 4-64 位之间');

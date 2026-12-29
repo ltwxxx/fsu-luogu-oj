@@ -437,7 +437,7 @@
               ? `<form id="admin-create-user-form" class="admin-subpanel">
                   <div style="font-weight:700;margin-bottom:10px;">新建单个账号</div>
                   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
-                    <input id="nu-username" class="input-control" placeholder="用户名（2-20位）*" required />
+                    <input id="nu-username" class="input-control" placeholder="用户名 / 邮箱（2-64位）*" required />
                     <input id="nu-nickname" class="input-control" placeholder="显示昵称（选填）" />
                     <input id="nu-password" class="input-control" placeholder="初始密码（至少4位）*" required />
                     <select id="nu-role" class="select-control">

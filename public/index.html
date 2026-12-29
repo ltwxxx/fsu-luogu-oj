@@ -95,8 +95,8 @@
       </div>
       <form id="auth-form" style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <label style="font-size:12.5px;font-weight:600;display:block;margin-bottom:4px;">用户名（学号 / 拼音 / 昵称，2-20位）</label>
-          <input id="auth-username" class="input-control" style="width:100%;" placeholder="例如：zhangsan 或 202601" required autocomplete="username" />
+          <label style="font-size:12.5px;font-weight:600;display:block;margin-bottom:4px;">用户名 / 邮箱（学号 / 拼音 / 邮箱，2-64位）</label>
+          <input id="auth-username" class="input-control" style="width:100%;" placeholder="例如：zhangsan、202601 或邮箱" required autocomplete="username" />
         </div>
         <div id="auth-nick-wrap" class="hidden">
           <label style="font-size:12.5px;font-weight:600;display:block;margin-bottom:4px;">显示昵称（选填，用于排行榜显示）</label>
@@ -118,7 +118,7 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="/admin.js?v=3"></script>
+  <script src="/admin.js?v=4"></script>
   <script src="/app.js?v=3"></script>
 </body>
 </html>

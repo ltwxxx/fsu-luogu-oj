@@ -33,9 +33,12 @@
   │    ├─ oj-web (nginx:1.25-alpine, 加入 nginx_proxy-net, 转发 -> 172.19.0.1:8090)
   │    └─ oj-relay (nginx:1.25-alpine, network_mode: host, 仅监听内网网桥 172.19.0.1:8090 -> 127.0.0.1:8091)
   ▲
-  │ 3090 主动发起的受限加密 SSH 反向隧道 (-R 127.0.0.1:8091:127.0.0.1:7860)
+  │ 3090 主动发起的受限加密 SSH 反向隧道：
+  │   -R 127.0.0.1:8091:127.0.0.1:7860 (OJ 后端)
+  │   -R 127.0.0.1:8092:127.0.0.1:2242 (3090 SSH 跳板，仅限广州机本机回环可见)
   │
-3090 评测计算服务器 (haoxiongdi@101.34.207.211:8579, Ubuntu 24.04, 12核 CPU, 无 sudo)
+3090 评测计算服务器 (经广州跳板登录：ssh -J ubuntu@42.193.187.46 -p 8092 haoxiongdi@127.0.0.1)
+  ├─ 宿主机名：LAPTOP-S1TQ0FB8，Ubuntu 24.04，12 核 CPU，无 sudo，SSHD 监听 127.0.0.1:2242
   ├─ ~/fsu-luogu-oj (Node.js 22 后端 + 7 语言编译器 + 1000 组测试点 + 持久化数据)
   │    └─ 监听 0.0.0.0:7860 (JUDGE_CONCURRENCY=4)
   ├─ ~/fsu-luogu-oj/.tools/env/bin (micromamba 用户态工具链: gcc/g++ 16.2, node 22, openjdk 17)
@@ -51,7 +54,8 @@
      - `hackathon.ai4sci.ltw22408.top`（端口 `8080`）
      - `/home/ubuntu/programs/nginx/nginx/nginx.conf` 主配置文件（`oj.ltw22408.top.conf` 已自包含 `upstream`，不要改主文件；备份位于 `/home/ubuntu/programs/oj/backups/nginx.conf.bak`）
      - 不得占用宿主机 `80`、`443`、`8088`、`8080`、`8081` 端口。
-2. **3090 服务器 `101.34.207.211:8579`**：
+2. **3090 服务器（经广州跳板：`ssh -J ubuntu@42.193.187.46 -p 8092 haoxiongdi@127.0.0.1`）**：
+   - 旧的外部临时入口 `101.34.207.211:8579` 已弃用，统一改走广州机 `127.0.0.1:8092 → 3090:127.0.0.1:2242` 跳板。
    - `haoxiongdi` 无免密 `sudo`，工具链均安装在 `~/fsu-luogu-oj/.tools/env/bin`。
    - 编译并运行 C++ 程序时必须导出 `LD_LIBRARY_PATH="$HOME/fsu-luogu-oj/.tools/env/lib:${LD_LIBRARY_PATH:-}"`（否则找不到 conda-forge 的 `libstdc++.so.6`）。
    - 该机 SSHD 配置了 `AllowTcpForwarding no`，因此不能从外部 `ssh -L` 转发进来；外连广州机反向隧道工作正常。
@@ -94,23 +98,23 @@ fsu-luogu-oj/
 ## 4. 高频开发与发版工作流
 
 ### 4.1 修改后端或前端并发布到线上（最常用）
-在本地 `/Users/haoxiongdi/Desktop/文档/汇报与演示/fsu-luogu-oj` 修改代码后，直接同步到 3090 并重启：
+在本地 `/Users/haoxiongdi/Desktop/文档/汇报与演示/fsu-luogu-oj` 修改代码后，通过广州跳板同步到 3090 并重启：
 
 ```bash
 # 1. 同步改动的文件到 3090
-scp -P 8579 server/*.js haoxiongdi@101.34.207.211:~/fsu-luogu-oj/server/
-scp -P 8579 public/* haoxiongdi@101.34.207.211:~/fsu-luogu-oj/public/
+scp -o ProxyJump=ubuntu@42.193.187.46 -P 8092 server/*.js haoxiongdi@127.0.0.1:~/fsu-luogu-oj/server/
+scp -o ProxyJump=ubuntu@42.193.187.46 -P 8092 public/* haoxiongdi@127.0.0.1:~/fsu-luogu-oj/public/
 
 # 2. 若修改了 judge/runner.c，需在 3090 上重新编译
-# scp -P 8579 judge/runner.c haoxiongdi@101.34.207.211:~/fsu-luogu-oj/judge/
-# ssh -p 8579 haoxiongdi@101.34.207.211 'export PATH=$HOME/fsu-luogu-oj/.tools/env/bin:$PATH && cd ~/fsu-luogu-oj && gcc -O2 -Wall -Wextra judge/runner.c -o judge/runner'
+# scp -o ProxyJump=ubuntu@42.193.187.46 -P 8092 judge/runner.c haoxiongdi@127.0.0.1:~/fsu-luogu-oj/judge/
+# ssh -J ubuntu@42.193.187.46 -p 8092 haoxiongdi@127.0.0.1 'export PATH=$HOME/fsu-luogu-oj/.tools/env/bin:$PATH && cd ~/fsu-luogu-oj && gcc -O2 -Wall -Wextra judge/runner.c -o judge/runner'
 
 # 3. 若修改了题库脚本，同步后在 3090 重新生成测试数据
-# scp -P 8579 scripts/b2*.js scripts/generate_bank.js haoxiongdi@101.34.207.211:~/fsu-luogu-oj/scripts/
-# ssh -p 8579 haoxiongdi@101.34.207.211 'export PATH=$HOME/fsu-luogu-oj/.tools/env/bin:$PATH && cd ~/fsu-luogu-oj && node scripts/generate_bank.js'
+# scp -o ProxyJump=ubuntu@42.193.187.46 -P 8092 scripts/b2*.js scripts/generate_bank.js haoxiongdi@127.0.0.1:~/fsu-luogu-oj/scripts/
+# ssh -J ubuntu@42.193.187.46 -p 8092 haoxiongdi@127.0.0.1 'export PATH=$HOME/fsu-luogu-oj/.tools/env/bin:$PATH && cd ~/fsu-luogu-oj && node scripts/generate_bank.js'
 
 # 4. 重启 3090 OJ 服务（不影响隧道）
-ssh -p 8579 haoxiongdi@101.34.207.211 '~/fsu-luogu-oj/scripts/start_3090.sh'
+ssh -J ubuntu@42.193.187.46 -p 8092 haoxiongdi@127.0.0.1 '~/fsu-luogu-oj/scripts/start_3090.sh'
 ```
 
 #### 临时发布记录（2026-12-29，提交 `e500ed3`）
@@ -132,11 +136,11 @@ docker exec oj-web nginx -t && docker exec oj-web nginx -s reload
 
 ### 4.2 故障排查与线上验收
 ```bash
-# 检查 3090 本地服务与隧道守护进程
-ssh -p 8579 haoxiongdi@101.34.207.211 'curl -fsS http://127.0.0.1:7860/healthz; echo ""; tail -n 20 ~/fsu-luogu-oj/logs/server.log ~/fsu-luogu-oj/logs/gz_tunnel.log'
+# 检查 3090 本地服务与隧道守护进程（经广州跳板直连）
+ssh -J ubuntu@42.193.187.46 -p 8092 haoxiongdi@127.0.0.1 'curl -fsS http://127.0.0.1:7860/healthz; echo ""; tail -n 20 ~/fsu-luogu-oj/logs/server.log ~/fsu-luogu-oj/logs/gz_tunnel.log'
 
-# 若隧道断开，单独拉起 3090 -> 广州隧道
-ssh -p 8579 haoxiongdi@101.34.207.211 '~/fsu-luogu-oj/scripts/start_gz_tunnel.sh'
+# 若直接在广州服务器上连 3090：
+# ssh -p 8092 haoxiongdi@127.0.0.1
 
 # 检查广州机网关与 Nginx 状态
 ssh ubuntu@42.193.187.46 'docker ps --format "table {{.Names}}\t{{.Status}}" && docker exec nginx-proxy wget -qO- http://oj-web/healthz && echo ""'

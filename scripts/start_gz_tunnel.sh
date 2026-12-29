@@ -24,6 +24,7 @@ while true; do
     -o ExitOnForwardFailure=yes \
     -o ConnectTimeout=10 \
     -R 127.0.0.1:8091:127.0.0.1:7860 \
+    -R 127.0.0.1:8092:127.0.0.1:2242 \
     ubuntu@42.193.187.46 >> "$HOME/fsu-luogu-oj/logs/gz_tunnel.log" 2>&1 || true
   sleep 2
 done

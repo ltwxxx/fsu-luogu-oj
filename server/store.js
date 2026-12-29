@@ -109,6 +109,11 @@ class Store {
         if (!fs.existsSync(metaPath)) continue;
         try {
           const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+          // Keep built-in problem provenance on disk, out of the public API.
+          if (!meta.isCustom) {
+            delete meta.source;
+            delete meta.luoguUrl;
+          }
           this.problems.set(meta.id, meta);
         } catch {}
       }
@@ -256,7 +261,6 @@ class Store {
         timeLimitMs: p.timeLimitMs,
         memoryLimitMb: p.memoryLimitMb,
         testCaseCount: p.testCaseCount,
-        luoguUrl: p.luoguUrl || '',
         userStatus: u.status,
         bestScore: u.bestScore,
         submissionsCount: g.total,

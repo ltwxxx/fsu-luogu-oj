@@ -1,4 +1,4 @@
-/* Luogu-Inspired Authentic OJ Theme for Foshan University Graduate Re-Exam */
+/* Foshan University Graduate Re-Exam OJ */
 :root {
   --lg-blue: #3498db;
   --lg-blue-dark: #2573a7;
@@ -13,7 +13,7 @@
   --lg-text: #262626;
   --lg-muted: #6b7280;
 
-  /* Authentic Luogu Difficulty Colors */
+  /* Difficulty Colors */
   --diff-red: #fe4c61;
   --diff-orange: #f39c11;
   --diff-yellow: #ffc116;
@@ -21,7 +21,7 @@
   --diff-blue: #3498db;
   --diff-gray: #bfbfbf;
 
-  /* Authentic Luogu Verdict Colors */
+  /* Verdict Colors */
   --verdict-ac: #52c41a;
   --verdict-wa: #e74c3c;
   --verdict-tle: #052242;
@@ -186,16 +186,6 @@ a:hover {
   color: #1e293b;
   white-space: nowrap;
 }
-.site-sub-badge {
-  background: #e8f4fd;
-  color: #1d6fa5;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 9px;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-
 .quick-jump-form {
   display: flex;
   align-items: center;
@@ -286,7 +276,7 @@ a:hover {
   background: rgba(255, 255, 255, 0.3);
 }
 
-/* Luogu Deep-Blue Page Header Banner */
+/* Page Header Banner */
 .lg-banner {
   background: linear-gradient(105deg, var(--lg-banner-start) 0%, var(--lg-banner-mid) 55%, var(--lg-banner-end) 100%);
   color: #ffffff;
@@ -344,7 +334,7 @@ a:hover {
   margin-top: 2px;
 }
 
-/* Main View Container (overlaps banner slightly like Luogu) */
+/* Main View Container */
 .view-root {
   flex: 1;
 }
@@ -439,7 +429,7 @@ a:hover {
   cursor: not-allowed;
 }
 
-/* Authentic Luogu Difficulty & Tag Badges */
+/* Difficulty & Tag Badges */
 .diff-badge {
   display: inline-block;
   padding: 2px 8px;
@@ -539,7 +529,7 @@ a:hover {
   border-color: var(--lg-blue);
 }
 
-/* Luogu Problem Table */
+/* Problem Table */
 .lg-table-wrap {
   overflow-x: auto;
 }
@@ -601,7 +591,7 @@ a:hover {
   text-decoration: underline;
 }
 
-/* Luogu Dual-Tone Acceptance Progress Bar */
+/* Dual-Tone Acceptance Progress Bar */
 .ac-bar-wrap {
   width: 96px;
   display: flex;
@@ -694,7 +684,7 @@ a:hover {
   overflow-x: auto;
 }
 
-/* Sample Pair Boxes (Authentic Luogu side-by-side) */
+/* Side-by-side Samples */
 .sample-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -859,7 +849,7 @@ a:hover {
   resize: vertical;
 }
 
-/* Authentic Luogu Verdict Badges & Test Case Matrix */
+/* Verdict Badges & Test Case Matrix */
 .verdict-pill {
   display: inline-block;
   padding: 2px 8px;
@@ -887,7 +877,7 @@ a:hover {
 .score-mid { color: var(--diff-orange); }
 .score-0 { color: var(--verdict-wa); }
 
-/* Signature Luogu 5-per-row Colored Test Case Grid */
+/* Test Case Grid */
 .tc-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

@@ -288,7 +288,7 @@ const server = http.createServer(async (req, res) => {
           res,
           200,
           {
-            siteName: '佛山大学复试机试 · 仿洛谷入门评测系统',
+            siteName: '佛山大学复试机试模拟平台',
             currentUser,
             registeredUsersCount: store.users.length,
             totalProblems: store.problems.size,
@@ -506,7 +506,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`FSU Luogu-Style Multi-User OJ Server running at http://${HOST}:${PORT}`);
+  console.log(`FSU Multi-User OJ Server running at http://${HOST}:${PORT}`);
   console.log(`Loaded ${store.problems.size} problems (B2001-B2100), judge concurrency=${JUDGE_CONCURRENCY}.`);
   console.log(
     'Available languages:',

@@ -1,4 +1,4 @@
-/* FSU Re-Exam Luogu-Style OJ Frontend Application */
+/* FSU Re-Exam OJ Frontend Application */
 (() => {
   'use strict';
 
@@ -545,7 +545,7 @@
     }
   }
 
-  // ==================== View 1: Luogu Problem List (0ms client-side filter) ====================
+  // ==================== View 1: Problem List (0ms client-side filter) ====================
   async function renderProblemsList() {
     const b = state.bootstrap;
     const f = state.filters;
@@ -574,7 +574,7 @@
       <section class="lg-banner">
         <div class="lg-banner-inner">
           <div>
-            <h1 class="lg-banner-title">题目列表 · 洛谷入门题库 (B2001–B2100)</h1>
+            <h1 class="lg-banner-title">题目列表</h1>
             <div class="lg-banner-sub">
               ${activeList ? `当前题单：${escHtml(activeList.title)} — ${escHtml(activeList.subtitle)}` : '佛山大学考研复试机试专项训练 · 完整收录 B2001–B2100 共 100 道入门经典题，每题配备 10 组真实测试点'}
             </div>
@@ -771,7 +771,7 @@
     });
   }
 
-  // ==================== View 2: Luogu Problem Detail & Coding ====================
+  // ==================== View 2: Problem Detail & Coding ====================
   async function renderProblemDetail(pid) {
     let p = state.problemCache.get(pid);
     if (!p) {
@@ -995,10 +995,9 @@
         <div class="lg-card-title">快捷操作</div>
         <div style="display:flex;flex-direction:column;gap:8px;">
           <button class="btn btn-primary" id="side-go-code">编写并提交代码</button>
-          <button class="btn btn-outline" id="side-toggle-split">${state.splitMode ? '切换经典洛谷布局' : '切换分屏编程模式'}</button>
+          <button class="btn btn-outline" id="side-toggle-split">${state.splitMode ? '切换到经典布局' : '切换到分屏模式'}</button>
           <button class="btn btn-outline" id="side-view-records">查看本题提交记录</button>
           <button class="btn btn-outline" id="side-view-solution">查看参考题解</button>
-          ${p.luoguUrl ? `<a class="btn btn-outline" href="${escHtml(p.luoguUrl)}" target="_blank" rel="noopener">打开洛谷原题页 ↗</a>` : ''}
         </div>
       </div>
     `;
@@ -1353,7 +1352,7 @@
     }
   }
 
-  // ==================== View 3: Luogu Record Detail (Colored Test Case Grid!) ====================
+  // ==================== View 3: Record Detail (Colored Test Case Grid!) ====================
   async function renderRecordDetail(recordId) {
     let sub = state.lastSubmissionCache && state.lastSubmissionCache.id === recordId ? state.lastSubmissionCache : null;
     if (!sub) {
@@ -1741,7 +1740,7 @@
         <div class="lg-banner-inner">
           <div>
             <h1 class="lg-banner-title">入门题单 · 阶段化刷题路线</h1>
-            <div class="lg-banner-sub">按洛谷 B2001–B2100 知识点顺序划分为 6 个循序渐进的入门阶段，另附佛山大学复试高频核心题单</div>
+            <div class="lg-banner-sub">从输入输出到数组与矩阵，分 6 个阶段练习，另附佛山大学复试高频题单</div>
           </div>
         </div>
       </section>
@@ -1917,7 +1916,7 @@
     });
   }
 
-  // ==================== View 7: Luogu Online IDE ====================
+  // ==================== View 7: Online IDE ====================
   function renderOnlineIde() {
     const langs = state.bootstrap.languages;
     const langObj = getLangObj(state.preferredLang);
@@ -1927,7 +1926,7 @@
       <section class="lg-banner">
         <div class="lg-banner-inner">
           <div>
-            <h1 class="lg-banner-title">洛谷风格在线 IDE</h1>
+            <h1 class="lg-banner-title">在线 IDE</h1>
             <div class="lg-banner-sub">自由编写、编译并运行 C / C++14 / C++17 / C++20 (O2) / Python 3 / JavaScript 代码，即时查看输出、耗时与内存</div>
           </div>
         </div>
@@ -2042,7 +2041,7 @@
         <div class="lg-banner-inner">
           <div>
             <h1 class="lg-banner-title">自定义题库管理与导入</h1>
-            <div class="lg-banner-sub">在现有 B2001–B2100 基础上，随时录入新的佛山大学复试真题或额外洛谷题目与多组 .in/.out 测试点</div>
+            <div class="lg-banner-sub">录入复试真题或自定义练习题，并添加多组 .in/.out 测试点</div>
           </div>
         </div>
       </section>

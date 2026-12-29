@@ -447,6 +447,50 @@
     return (state.bootstrap?.languages || []).find((l) => l.id === id) || state.bootstrap?.languages?.[0];
   }
 
+  function acmMetaFor(langId) {
+    const map = {
+      cpp14: {
+        tip: '自行编写完整 C++14 程序（含 #include 头文件与 int main()），从标准输入 stdin 读入并输出到 stdout',
+        placeholder: '// ACM 模式：请从零编写完整 C++14 程序（含头文件、int main() 与标准输入输出 cin/scanf、cout/printf）'
+      },
+      cpp17: {
+        tip: '自行编写完整 C++17 程序（含 #include 头文件与 int main()），从标准输入 stdin 读入并输出到 stdout',
+        placeholder: '// ACM 模式：请从零编写完整 C++17 程序（含头文件、int main() 与标准输入输出 cin/scanf、cout/printf）'
+      },
+      cpp20: {
+        tip: '自行编写完整 C++20 程序（含 #include 头文件与 int main()），从标准输入 stdin 读入并输出到 stdout',
+        placeholder: '// ACM 模式：请从零编写完整 C++20 程序（含头文件、int main() 与标准输入输出 cin/scanf、cout/printf）'
+      },
+      c11: {
+        tip: '自行编写完整 C 程序（含 #include <stdio.h> 与 int main(void)），使用 scanf/printf 进行标准输入输出',
+        placeholder: '/* ACM 模式：请从零编写完整 C 程序（含头文件、int main(void) 与 scanf/printf 标准输入输出） */'
+      },
+      python3: {
+        tip: '自行编写完整 Python 3 程序，直接使用 input() 或 sys.stdin 读取标准输入，print() 输出结果',
+        placeholder: '# ACM 模式：请从零编写完整 Python 3 程序（使用 input() / sys.stdin 读取标准输入，print() 输出结果）'
+      },
+      javascript: {
+        tip: '自行编写完整 Node.js 程序，使用 fs.readFileSync(0, \'utf8\') 读取标准输入，console.log() 输出结果',
+        placeholder: '// ACM 模式：请从零编写完整 Node.js 程序（使用 fs.readFileSync(0, \'utf8\') 读入 stdin，console.log() 输出）'
+      },
+      java: {
+        tip: '主类名必须为 public class Main，请勿写 package 语句，使用 Scanner / BufferedReader 读写标准输入输出',
+        placeholder: '// ACM 模式：请从零编写完整 Java 程序（主类名必须为 public class Main，勿写 package，读写 stdin/stdout）'
+      }
+    };
+    return map[langId] || {
+      tip: '自行编写完整可执行程序，从标准输入 stdin 读入数据并输出至 stdout',
+      placeholder: '// ACM 模式：请从零编写完整程序（标准输入 stdin -> 标准输出 stdout）'
+    };
+  }
+
+  function cleanAcmDraft(savedDraft, langObj) {
+    if (savedDraft === null) return '';
+    // Discard unmodified legacy boilerplate templates auto-saved before strict ACM blank mode
+    if (langObj?.template && savedDraft.trim() === langObj.template.trim()) return '';
+    return savedDraft;
+  }
+
   function draftKey(pid, lang) {
     const u = state.bootstrap?.currentUser?.username || 'guest';
     return `fsu_oj_draft_${u}_${pid}_${lang}`;
@@ -1074,6 +1118,7 @@
       state.preferredLang = state.pendingCodeRestore.language;
     }
     const langObj = getLangObj(state.preferredLang);
+    const acmInfo = acmMetaFor(langObj.id);
     let initialCode = '';
     if (state.pendingCodeRestore && state.pendingCodeRestore.problemId === p.id) {
       initialCode = state.pendingCodeRestore.code;
@@ -1081,7 +1126,7 @@
       state.pendingCodeRestore = null;
     } else {
       const savedDraft = localStorage.getItem(draftKey(p.id, langObj.id));
-      initialCode = savedDraft !== null ? savedDraft : langObj.template;
+      initialCode = cleanAcmDraft(savedDraft, langObj);
     }
 
     const statementHtml = `
@@ -1131,6 +1176,7 @@
     const editorHtml = `
       <div class="editor-toolbar">
         <div class="editor-toolbar-left">
+          <span class="acm-mode-badge" title="严格 ACM 编程格式：自行编写完整输入输出程序">ACM 模式</span>
           <select id="code-lang-select" class="select-control">
             ${langs
               .map(
@@ -1141,20 +1187,22 @@
           </select>
           <label class="o2-label" id="o2-wrap" style="${langObj.supportsO2 ? '' : 'opacity:0.45;'}">
             <input type="checkbox" id="code-o2-check" ${state.enableO2 ? 'checked' : ''} ${langObj.supportsO2 ? '' : 'disabled'} />
-            <span>开启 O2 优化</span>
+            <span>O2 优化</span>
           </label>
         </div>
         <div class="editor-toolbar-right">
-          <button class="btn btn-outline btn-sm" id="btn-load-template">重置模板</button>
+          <button class="btn btn-outline btn-sm" id="btn-clear-code">清空代码</button>
           <button class="btn btn-outline btn-sm" id="btn-toggle-theme">${state.editorTheme === 'dark' ? '浅色编辑器' : '深色编辑器'}</button>
           <button class="btn btn-outline btn-sm" id="btn-run-selftest">自测运行</button>
           <button class="btn btn-primary" id="btn-submit-code">提交答案</button>
         </div>
       </div>
 
+      <div class="acm-mode-strip" id="acm-mode-tip">${escHtml(acmInfo.tip)}</div>
+
       <div id="code-editor-box" class="code-editor-box ${state.editorTheme === 'light' ? 'light' : ''}" style="font-size:${state.editorFontSize}px;">
         <div id="code-gutter" class="code-gutter"></div>
-        <textarea id="code-textarea" class="code-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">${escHtml(initialCode)}</textarea>
+        <textarea id="code-textarea" class="code-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="${escHtml(acmInfo.placeholder)}">${escHtml(initialCode)}</textarea>
       </div>
       <div class="editor-statusbar">
         <span>快捷键：<code>Ctrl/Cmd+Enter</code> 自测 · <code>Ctrl/Cmd+Shift+Enter</code> 提交 · <code>Ctrl/Cmd+S</code> 保存 · 支持 <code>Ctrl/Cmd+Z</code> 撤销</span>
@@ -1566,15 +1614,19 @@
 
     langSel.addEventListener('change', () => {
       const nextLang = getLangObj(langSel.value);
+      const nextAcm = acmMetaFor(nextLang.id);
       state.preferredLang = nextLang.id;
       localStorage.setItem('fsu_oj_lang', nextLang.id);
       o2Check.disabled = !nextLang.supportsO2;
       o2Wrap.style.opacity = nextLang.supportsO2 ? '1' : '0.45';
       const saved = localStorage.getItem(draftKey(p.id, nextLang.id));
-      textarea.value = saved !== null ? saved : nextLang.template;
+      textarea.value = cleanAcmDraft(saved, nextLang);
+      textarea.placeholder = nextAcm.placeholder;
+      const tipEl = document.getElementById('acm-mode-tip');
+      if (tipEl) tipEl.textContent = nextAcm.tip;
       editorApi.syncLines();
       editorApi.reportCursor();
-      saveDraft();
+      charCount.textContent = `${textarea.value.length} 字符`;
     });
 
     o2Check.addEventListener('change', () => {
@@ -1582,16 +1634,15 @@
       localStorage.setItem('fsu_oj_o2', String(state.enableO2));
     });
 
-    document.getElementById('btn-load-template').onclick = () => {
-      const cur = getLangObj(langSel.value);
-      if (textarea.value.trim() && textarea.value !== cur.template) {
-        if (!confirm(`确定要清空当前代码并重置为 ${cur.shortName} 默认模板吗？`)) return;
-      }
-      textarea.value = cur.template;
+    document.getElementById('btn-clear-code').onclick = () => {
+      if (textarea.value.trim() && !confirm('确定要清空当前代码从零重写吗？')) return;
+      textarea.value = '';
+      localStorage.removeItem(draftKey(p.id, langSel.value));
       editorApi.syncLines();
       editorApi.reportCursor();
-      saveDraft();
-      showToast(`已重置为 ${cur.shortName} 默认模板`);
+      charCount.textContent = '0 字符';
+      textarea.focus();
+      showToast('已清空代码编辑区');
     };
 
     document.getElementById('btn-toggle-theme').onclick = (e) => {
@@ -2298,15 +2349,16 @@
   function renderOnlineIde() {
     const langs = state.bootstrap.languages;
     const langObj = getLangObj(state.preferredLang);
+    const acmInfo = acmMetaFor(langObj.id);
     const savedRaw = localStorage.getItem(`fsu_oj_ide_${langObj.id}`);
-    const saved = savedRaw !== null ? savedRaw : langObj.template;
+    const saved = cleanAcmDraft(savedRaw, langObj);
 
     viewRoot.innerHTML = `
       <section class="lg-banner">
         <div class="lg-banner-inner">
           <div>
-            <h1 class="lg-banner-title">在线 IDE</h1>
-            <div class="lg-banner-sub">自由编写、编译并运行 C / C++14 / C++17 / C++20 (O2) / Python 3 / JavaScript / Java 代码，即时查看输出、耗时与内存</div>
+            <h1 class="lg-banner-title">在线 IDE（ACM 标准输入输出）</h1>
+            <div class="lg-banner-sub">自由编写、编译并运行 C / C++14 / C++17 / C++20 (O2) / Python 3 / JavaScript / Java 完整 ACM 程序</div>
           </div>
         </div>
       </section>
@@ -2316,6 +2368,7 @@
           <div class="lg-card">
             <div class="editor-toolbar">
               <div class="editor-toolbar-left">
+                <span class="acm-mode-badge">ACM 模式</span>
                 <select id="ide-lang" class="select-control">
                   ${langs
                     .map(
@@ -2331,13 +2384,14 @@
               </div>
               <div class="editor-toolbar-right">
                 <button class="btn btn-outline btn-sm" id="ide-theme">${state.editorTheme === 'dark' ? '浅色编辑器' : '深色编辑器'}</button>
-                <button class="btn btn-outline btn-sm" id="ide-reset">载入模板</button>
+                <button class="btn btn-outline btn-sm" id="ide-clear">清空代码</button>
                 <button class="btn btn-success" id="ide-run">运行代码 (Ctrl+Enter)</button>
               </div>
             </div>
+            <div class="acm-mode-strip" id="ide-acm-tip">${escHtml(acmInfo.tip)}</div>
             <div id="ide-editor-box" class="code-editor-box ${state.editorTheme === 'light' ? 'light' : ''}" style="min-height:460px;font-size:${state.editorFontSize}px;">
               <div id="ide-gutter" class="code-gutter"></div>
-              <textarea id="ide-code" class="code-textarea" style="min-height:460px;" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">${escHtml(saved)}</textarea>
+              <textarea id="ide-code" class="code-textarea" style="min-height:460px;" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="${escHtml(acmInfo.placeholder)}">${escHtml(saved)}</textarea>
             </div>
             <div class="editor-statusbar">
               <span>快捷键：<code>Ctrl/Cmd+Enter</code> 运行 · <code>Ctrl/Cmd+S</code> 保存 · 支持 <code>Ctrl/Cmd+Z</code> 撤销</span>
@@ -2428,11 +2482,15 @@
     codeEl.addEventListener('input', () => localStorage.setItem(`fsu_oj_ide_${langSel.value}`, codeEl.value));
     langSel.addEventListener('change', () => {
       const l = getLangObj(langSel.value);
+      const nextAcm = acmMetaFor(l.id);
       state.preferredLang = l.id;
       localStorage.setItem('fsu_oj_lang', l.id);
       o2El.disabled = !l.supportsO2;
       const sv = localStorage.getItem(`fsu_oj_ide_${l.id}`);
-      codeEl.value = sv !== null ? sv : l.template;
+      codeEl.value = cleanAcmDraft(sv, l);
+      codeEl.placeholder = nextAcm.placeholder;
+      const tipEl = document.getElementById('ide-acm-tip');
+      if (tipEl) tipEl.textContent = nextAcm.tip;
       ed.syncLines();
       ed.reportCursor();
     });
@@ -2448,13 +2506,14 @@
         viewRoot.querySelectorAll('[data-ide-font]').forEach((b) => b.classList.toggle('active', b === btn));
       };
     });
-    document.getElementById('ide-reset').onclick = () => {
-      const tpl = getLangObj(langSel.value).template;
-      if (codeEl.value.trim() && codeEl.value !== tpl && !confirm('确定要覆盖当前代码并载入默认模板吗？')) return;
-      codeEl.value = tpl;
-      localStorage.setItem(`fsu_oj_ide_${langSel.value}`, codeEl.value);
+    document.getElementById('ide-clear').onclick = () => {
+      if (codeEl.value.trim() && !confirm('确定要清空当前代码从零重写吗？')) return;
+      codeEl.value = '';
+      localStorage.removeItem(`fsu_oj_ide_${langSel.value}`);
       ed.syncLines();
       ed.reportCursor();
+      codeEl.focus();
+      showToast('已清空代码编辑区');
     };
     document.getElementById('ide-run').onclick = runIde;
   }

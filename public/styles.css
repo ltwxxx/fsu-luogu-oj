@@ -789,6 +789,36 @@ a:hover {
   cursor: pointer;
   user-select: none;
 }
+.acm-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #7dd3fc;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+.acm-mode-strip {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #075985;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.code-textarea::placeholder {
+  color: #64748b;
+  opacity: 0.9;
+}
+.code-editor-box.light .code-textarea::placeholder {
+  color: #94a3b8;
+}
 
 .code-editor-box {
   display: flex;

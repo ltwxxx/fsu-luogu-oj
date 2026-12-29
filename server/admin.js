@@ -27,14 +27,15 @@ async function handleAdminRoute({ req, res, pathname, searchParams, currentUser,
   if (req.method === 'GET' && pathname === '/api/admin/overview') {
     const verdictCounts = { AC: 0, WA: 0, TLE: 0, MLE: 0, RE: 0, CE: 0 };
     const langCounts = {};
-    for (const s of store.submissions) {
-      if (verdictCounts[s.status] !== undefined) verdictCounts[s.status]++;
-      langCounts[s.languageName || s.language] = (langCounts[s.languageName || s.language] || 0) + 1;
+    for (const s of store.history.overview()) {
+      verdictCounts[s.status] = (verdictCounts[s.status] || 0) + s.n;
+      langCounts[s.languageName] = (langCounts[s.languageName] || 0) + s.n;
     }
-    const totalSubs = store.submissions.length;
+    const totalSubs = store.history.count();
     const acRate = totalSubs > 0 ? Math.round((verdictCounts.AC / totalSubs) * 100) : 0;
     const customProbCount = Array.from(store.problems.values()).filter((p) => p.isCustom).length;
-    const activeMockSessions = store.mockSessions.filter((s) => !s.finishedAt && new Date(s.endsAt).getTime() > Date.now()).length;
+    const sessions = store.mockSessions;
+    const activeMockSessions = sessions.filter((s) => !s.finishedAt && new Date(s.endsAt).getTime() > Date.now()).length;
 
     sendJson(
       res,
@@ -52,7 +53,7 @@ async function handleAdminRoute({ req, res, pathname, searchParams, currentUser,
           verdictCounts,
           langCounts,
           mockExamsCount: store.mockExams.length,
-          totalMockSessions: store.mockSessions.length,
+          totalMockSessions: sessions.length,
           activeMockSessions
         },
         system: {
@@ -289,6 +290,7 @@ async function handleAdminRoute({ req, res, pathname, searchParams, currentUser,
       sendJson(res, 404, { error: '提交记录不存在' }, req);
       return true;
     }
+    if (sub.status === 'QUEUED') throw new Error('请等本次评测结束后再重测');
     const problem = store.getProblem(sub.problemId);
     if (!problem) {
       sendJson(res, 404, { error: '对应题目已不存在' }, req);
@@ -364,7 +366,7 @@ async function handleAdminRoute({ req, res, pathname, searchParams, currentUser,
       users: store.users.map((u) => store.sanitizeUser(u)),
       mockExams: store.mockExams,
       mockSessions: store.mockSessions,
-      submissionsCount: store.submissions.length,
+      submissionsCount: store.history.count(),
       leaderboard: store.getLeaderboard()
     };
     const raw = JSON.stringify(payload, null, 2);
@@ -374,7 +376,7 @@ async function handleAdminRoute({ req, res, pathname, searchParams, currentUser,
       'Cache-Control': 'no-store'
     });
     res.end(raw);
-    store.addAuditLog(currentUser, '导出数据快照', `users=${store.users.length}, subs=${store.submissions.length}`);
+    store.addAuditLog(currentUser, '导出数据快照', `users=${store.users.length}, subs=${store.history.count()}`);
     return true;
   }
 

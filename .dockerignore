@@ -5,3 +5,5 @@ judge/runner
 data/store/submissions.json
 data/store/mock_sessions.json
 *.log
+data/
+backups/

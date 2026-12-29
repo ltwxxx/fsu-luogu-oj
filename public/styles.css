@@ -1441,3 +1441,18 @@ a:hover {
     width: 150px;
   }
 }
+
+/* Deferred judging */
+.v-QUEUED { background: #31689b; }
+.v-SE { background: #64748b; }
+.judge-progress progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  accent-color: var(--lg-blue);
+}
+.judge-progress p {
+  color: var(--lg-muted);
+  margin: 14px 0 0;
+  font-size: 14px;
+}

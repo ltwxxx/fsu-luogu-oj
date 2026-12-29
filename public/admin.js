@@ -1390,8 +1390,8 @@
                             <td>${escHtml(s.nickname)} <span style="font-size:11.5px;color:var(--lg-muted);">(${escHtml(s.username)})</span></td>
                             <td><a href="#/problem/${escHtml(s.problemId)}" class="prob-link">${escHtml(s.problemId)} ${escHtml(s.problemTitle || '')}</a></td>
                             <td>
-                              <span class="verdict-pill v-${escHtml(s.status)}">${escHtml(s.status)}</span>
-                              <span style="font-family:var(--font-mono);font-weight:700;margin-left:4px;">${s.score}</span>
+                              <span class="verdict-pill v-${escHtml(s.status)}">${s.status === 'QUEUED' ? '等待结果' : escHtml(s.status)}</span>
+                              <span style="font-family:var(--font-mono);font-weight:700;margin-left:4px;">${s.score ?? '—'}</span>
                             </td>
                             <td style="font-size:12.5px;">${escHtml(s.languageName || s.language)}${s.enableO2 ? ' (O2)' : ''}</td>
                             <td style="font-size:12px;font-family:var(--font-mono);">${s.totalTimeMs || 0}ms / ${formatMem(s.maxMemoryKb)}</td>

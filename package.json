@@ -6,6 +6,7 @@
   "scripts": {
     "build:runner": "gcc -O2 judge/runner.c -o judge/runner",
     "build:bank": "node scripts/generate_bank.js",
+    "test:capacity": "node scripts/check_capacity.js",
     "verify:bank": "node scripts/verify_bank.js",
     "start": "node server/index.js"
   }

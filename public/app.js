@@ -60,7 +60,7 @@
       ...options
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `请求失败 (${res.status})`), { status: res.status });
     return data;
   }
 
@@ -96,7 +96,9 @@
       MLE: 'Memory Limit Exceeded',
       RE: 'Runtime Error',
       CE: 'Compile Error',
-      JUDGING: 'Judging'
+      SE: '评测服务异常',
+      QUEUED: '等待评测',
+      JUDGING: '正在评测'
     };
     return map[v] || v;
   }
@@ -734,7 +736,9 @@
     });
   }
 
+  let pageVersion = 0;
   async function route() {
+    pageVersion++;
     if (!state.bootstrap) await refreshBootstrap();
     const raw = (window.location.hash || '#/problems').replace(/^#\/?/, '');
     const [section, param] = raw.split('/');
@@ -1508,28 +1512,25 @@
         return;
       }
       const btn = document.getElementById('btn-submit-code');
+      if (!btn || btn.disabled) return;
       btn.disabled = true;
-      btn.innerHTML = '<span class="spinner"></span> 评测中...';
+      btn.innerHTML = '<span class="spinner"></span> 正在提交…';
+      const session = state.activeMockSession;
       try {
-        const { submission } = await api('/api/submit', {
+        const receipt = await api('/api/submit?async=1', {
           method: 'POST',
           body: JSON.stringify({
             problemId: p.id,
             language: langSel.value,
             code: textarea.value,
             enableO2: o2Check.checked,
-            mockSessionId: state.activeMockSession?.id || null
+            mockSessionId: session?.problemIds.includes(p.id) && !session.finishedAt ? session.id : null
           })
         });
-        await refreshBootstrap();
-        if (submission) state.lastSubmissionCache = submission;
-        showToast(
-          submission.status === 'AC'
-            ? `恭喜！${p.id} Accepted (100 分)`
-            : `${p.id} 评测结果：${submission.status} (${submission.score} 分)`,
-          submission.status === 'AC' ? 'ok' : 'err'
-        );
-        navigate(`#/record/${submission.id}`);
+        const recordId = receipt.recordId || receipt.submission?.id;
+        if (!recordId) throw new Error('未取得记录号，请先检查评测记录');
+        if (btn.isConnected) navigate(`#/record/${recordId}`);
+        else showToast(`已收到提交 #${recordId}，可在评测记录中查看进度`);
       } catch (err) {
         showToast(err.message, 'err');
       } finally {
@@ -1661,16 +1662,76 @@
   }
 
   // ==================== View 3: Record Detail (Colored Test Case Grid!) ====================
-  async function renderRecordDetail(recordId) {
-    let sub = state.lastSubmissionCache && state.lastSubmissionCache.id === recordId ? state.lastSubmissionCache : null;
-    if (!sub) {
-      try {
-        const data = await api(`/api/submissions/${encodeURIComponent(recordId)}`);
-        sub = data.submission;
-      } catch (err) {
-        viewRoot.innerHTML = `<div class="lg-container" style="margin-top:32px;"><div class="lg-card"><h2>${escHtml(err.message)}</h2><a class="btn btn-primary" href="#/records">返回评测记录</a></div></div>`;
-        return;
+  function pending(status) {
+    return status === 'JUDGING' || status === 'QUEUED';
+  }
+
+  async function waitForResult(sub, version) {
+    const url = '/api/submissions/' + encodeURIComponent(sub.id);
+    viewRoot.innerHTML = `
+      <section class="lg-banner">
+        <div class="lg-banner-inner"><div>
+          <h1 class="lg-banner-title">评测进度 <span>#${escHtml(sub.id)}</span></h1>
+          <div class="lg-banner-sub">${escHtml(sub.problemId)} ${escHtml(sub.problemTitle)} · ${escHtml(sub.languageName)}</div>
+          <div class="lg-banner-actions">
+            <a class="btn btn-ghost-light" href="#/problem/${escHtml(sub.problemId)}">返回题目</a>
+            <a class="btn btn-ghost-light" href="#/records">全部评测记录</a>
+          </div>
+        </div></div>
+      </section>
+      <div class="lg-container">
+        <div class="lg-card judge-progress">
+          <div class="lg-card-title" role="status" id="judge-stage"></div>
+          <progress aria-label="评测进度"></progress>
+          <p>代码已保存。离开页面不会中断评测，可随时从评测记录查看结果。</p>
+        </div>
+      </div>`;
+    const label = viewRoot.querySelector('#judge-stage');
+    const bar = viewRoot.querySelector('progress');
+    let info = sub;
+    let retry = false;
+    while (pageVersion === version && pending(info.status)) {
+      if (!info.total) bar.removeAttribute('value');
+      if (retry) label.textContent = '连接中断，正在重新获取结果…';
+      else if (info.position) label.textContent = `排队中，前面还有 ${info.position - 1} 份任务`;
+      else if (!info.total) label.textContent = '正在编译或检查代码…';
+      else {
+        label.textContent = `已完成 ${info.completed} / ${info.total} 个测试点`;
+        bar.max = info.total;
+        bar.value = info.completed;
       }
+      const delay = retry || document.hidden ? 3000 : info.position > 8 ? 1800 : 700;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (pageVersion !== version) return;
+      try {
+        info = await api(url + '/status');
+        retry = false;
+      } catch (error) {
+        if (error.status === 404) throw error;
+        retry = true;
+      }
+    }
+    if (pageVersion !== version) return;
+    return (await api(url)).submission;
+  }
+
+  async function renderRecordDetail(recordId) {
+    const version = pageVersion;
+    let sub;
+    try {
+      sub = (await api('/api/submissions/' + encodeURIComponent(recordId))).submission;
+      if (pageVersion !== version) return;
+      if (pending(sub.status)) sub = await waitForResult(sub, version);
+      if (!sub || pageVersion !== version) return;
+      if (sub.userId === state.bootstrap.currentUser?.id) {
+        await refreshBootstrap().catch(() => showToast('刷新做题进度失败，请稍后刷新页面', 'err'));
+      }
+      if (pageVersion !== version) return;
+    } catch (err) {
+      if (pageVersion === version) {
+        viewRoot.innerHTML = `<div class="lg-card"><h2>${escHtml(err.message)}</h2><a href="#/records">返回评测记录</a></div>`;
+      }
+      return;
     }
     const scoreCls = sub.score === 100 ? 'score-100' : sub.score > 0 ? 'score-mid' : 'score-0';
 
@@ -1733,7 +1794,9 @@
         </div>
 
         ${
-          sub.status === 'CE'
+          sub.status === 'SE'
+            ? '<div class="lg-card">评测服务异常，代码已保留，请联系管理员重测。</div>'
+            : sub.status === 'CE'
             ? `<div class="lg-card">
                 <div class="lg-card-title">编译信息 (Compile Error)</div>
                 <div class="ce-box">${escHtml(sub.compileOutput || '编译失败')}</div>
@@ -1862,12 +1925,12 @@
                   <tr>
                     <td style="font-family:var(--font-mono);font-weight:700;"><a href="#/record/${s.id}">#${s.id}</a></td>
                     <td style="font-weight:600;color:#334155;">${escHtml(s.nickname || s.username || '考生')}</td>
-                    <td><a href="#/record/${s.id}"><span class="verdict-pill v-${s.status}">${s.status}</span></a></td>
-                    <td style="font-family:var(--font-mono);font-weight:700;color:${s.score === 100 ? 'var(--verdict-ac)' : s.score > 0 ? 'var(--diff-orange)' : 'var(--verdict-wa)'};">${s.score}</td>
+                    <td><a href="#/record/${s.id}"><span class="verdict-pill v-${s.status}">${pending(s.status) ? '等待结果' : s.status}</span></a></td>
+                    <td style="font-family:var(--font-mono);font-weight:700;color:${s.score === 100 ? 'var(--verdict-ac)' : s.score > 0 ? 'var(--diff-orange)' : 'var(--verdict-wa)'};">${s.score ?? '—'}</td>
                     <td><a href="#/problem/${s.problemId}"><strong>${s.problemId}</strong> ${escHtml(s.problemTitle)}</a></td>
                     <td>${escHtml(s.languageName)}${s.enableO2 ? ' <span class="tag-chip" style="margin:0;">O2</span>' : ''}</td>
-                    <td style="font-family:var(--font-mono);">${s.totalTimeMs}ms</td>
-                    <td style="font-family:var(--font-mono);">${formatMem(s.maxMemoryKb)}</td>
+                    <td style="font-family:var(--font-mono);">${pending(s.status) ? '—' : s.totalTimeMs + 'ms'}</td>
+                    <td style="font-family:var(--font-mono);">${pending(s.status) ? '—' : formatMem(s.maxMemoryKb)}</td>
                     <td style="font-size:12px;color:var(--lg-muted);">${formatTime(s.createdAt)}</td>
                   </tr>`
                     )
@@ -1903,6 +1966,7 @@
             <input id="rec-filter-user" class="input-control" placeholder="按提交者昵称/用户名" />
             <select id="rec-filter-status" class="select-control">
               <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>全部评测状态</option>
+              <option value="QUEUED">等待结果</option>
               <option value="AC">Accepted (AC)</option>
               <option value="WA">Wrong Answer (WA)</option>
               <option value="CE">Compile Error (CE)</option>

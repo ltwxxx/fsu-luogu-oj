@@ -9,3 +9,5 @@ data/store/mock_sessions.json
 data/store/settings.json
 data/store/audit_logs.json
 *.log
+data/store/history.sqlite*
+backups/

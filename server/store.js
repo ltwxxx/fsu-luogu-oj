@@ -1,13 +1,13 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const History = require('./history');
+const scryptAsync = require('node:util').promisify(crypto.scrypt);
 
 const ROOT = path.resolve(__dirname, '..');
 const PROBLEMS_DIR = path.join(ROOT, 'data', 'problems');
 const STORE_DIR = path.join(ROOT, 'data', 'store');
 const USERS_FILE = path.join(STORE_DIR, 'users.json');
-const SUBMISSIONS_FILE = path.join(STORE_DIR, 'submissions.json');
-const MOCK_SESSIONS_FILE = path.join(STORE_DIR, 'mock_sessions.json');
 const TRAINING_LISTS_FILE = path.join(STORE_DIR, 'training_lists.json');
 const MOCK_EXAMS_FILE = path.join(STORE_DIR, 'mock_exams.json');
 const SETTINGS_FILE = path.join(STORE_DIR, 'settings.json');
@@ -103,11 +103,9 @@ class Store {
     this.trainingLists = [];
     this.mockExams = [];
     this.users = [];
-    this.submissions = [];
-    this.mockSessions = [];
+    this.history = new History(STORE_DIR);
     this.settings = { ...DEFAULT_SETTINGS };
     this.auditLogs = [];
-    this.nextRecordId = 100001;
     this.reload();
   }
 
@@ -132,12 +130,12 @@ class Store {
     this.trainingLists = readJsonSafe(TRAINING_LISTS_FILE, []);
     this.mockExams = readJsonSafe(MOCK_EXAMS_FILE, []);
     this.users = readJsonSafe(USERS_FILE, []);
-    this.submissions = readJsonSafe(SUBMISSIONS_FILE, []);
-    this.mockSessions = readJsonSafe(MOCK_SESSIONS_FILE, []);
     this.settings = { ...DEFAULT_SETTINGS, ...readJsonSafe(SETTINGS_FILE, {}) };
     this.auditLogs = readJsonSafe(AUDIT_LOGS_FILE, []);
-    const maxId = this.submissions.reduce((m, s) => Math.max(m, Number(s.recordNum || 0)), 100000);
-    this.nextRecordId = maxId + 1;
+  }
+
+  get mockSessions() {
+    return this.history.sessions();
   }
 
   // ==================== Settings & Audit Log ====================
@@ -165,7 +163,7 @@ class Store {
 
   addAuditLog(actor, action, detail = '') {
     const entry = {
-      id: `A${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`,
+      id: `A${Date.now().toString(36)}${crypto.randomBytes(8).toString('hex')}`,
       actorId: actor?.id || 'system',
       actorName: actor?.nickname || actor?.username || 'system',
       action: String(action || ''),
@@ -230,13 +228,14 @@ class Store {
     return { user: this.sanitizeUser(user), token: this.issueUserToken(user) };
   }
 
-  loginUser({ username, password }) {
+  async loginUser({ username, password }) {
     const uname = String(username || '').trim();
     const pwd = String(password || '');
     const user = this.users.find((u) => u.username.toLowerCase() === uname.toLowerCase());
     if (!user) throw new Error('用户名不存在');
     if (user.disabled) throw new Error('该账号已被管理员禁用，请联系管理员');
-    const h = hashPassword(pwd, user.salt);
+    const h = (await scryptAsync(pwd, user.salt, 32)).toString('hex');
+    if (user.disabled || !this.users.includes(user)) throw new Error('账号不可用');
     const a = Buffer.from(h);
     const b = Buffer.from(user.passwordHash);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -325,12 +324,9 @@ class Store {
       const activeAdmins = this.users.filter((u) => u.role === 'admin' && !u.disabled);
       if (activeAdmins.length <= 1) throw new Error('不能删除最后一个管理员');
     }
+    this.history.reset(targetId);
     this.users.splice(idx, 1);
-    this.submissions = this.submissions.filter((s) => s.userId !== targetId);
-    this.mockSessions = this.mockSessions.filter((s) => s.userId !== targetId);
     writeJsonAtomic(USERS_FILE, this.users);
-    writeJsonAtomic(SUBMISSIONS_FILE, this.submissions);
-    writeJsonAtomic(MOCK_SESSIONS_FILE, this.mockSessions);
     this.addAuditLog(actor, '删除用户', `username=${user.username}`);
   }
 
@@ -348,11 +344,8 @@ class Store {
     for (const id of this.problems.keys()) {
       map.set(id, { total: 0, ac: 0 });
     }
-    for (const sub of this.submissions) {
-      const st = map.get(sub.problemId);
-      if (!st) continue;
-      st.total++;
-      if (sub.status === 'AC') st.ac++;
+    for (const {pid, total, ac} of this.history.stats()) {
+      if (map.has(pid)) map.set(pid, { total, ac });
     }
     return map;
   }
@@ -363,27 +356,14 @@ class Store {
       map.set(id, { total: 0, ac: 0, bestScore: -1, status: 'NONE' });
     }
     if (!userId) return map;
-    for (const sub of this.submissions) {
-      if (sub.userId !== userId) continue;
-      const st = map.get(sub.problemId);
-      if (!st) continue;
-      st.total++;
-      if (sub.status === 'AC') {
-        st.ac++;
-        st.status = 'AC';
-      } else if (st.status !== 'AC') {
-        st.status = 'TRY';
-      }
-      if (typeof sub.score === 'number' && sub.score > st.bestScore) {
-        st.bestScore = sub.score;
-      }
+    for (const {pid, total, ac, best} of this.history.stats(userId)) {
+      if (map.has(pid)) map.set(pid, { total, ac, bestScore: best ?? -1, status: ac ? 'AC' : 'TRY' });
     }
     return map;
   }
 
-  listProblems(filters = {}, userId = null) {
-    const globalStats = this.getGlobalProblemStatsMap();
-    const userStats = this.getUserStatsMap(userId);
+  listProblems(filters = {}, userId = null, globalStats = this.getGlobalProblemStatsMap(),
+               userStats = this.getUserStatsMap(userId)) {
     const listLookup = new Map(this.trainingLists.map((l) => [l.id, new Set(l.problemIds)]));
 
     let items = Array.from(this.problems.values()).map((p) => {
@@ -463,17 +443,16 @@ class Store {
       });
     }
 
-    for (const sub of this.submissions) {
-      const row = userRows.get(sub.userId);
+    for (const sub of this.history.leaderboard()) {
+      const row = userRows.get(sub.uid);
       if (!row) continue;
-      row.totalSubmissions++;
-      if (sub.createdAt > row.lastActiveAt) row.lastActiveAt = sub.createdAt;
-      const prev = row.bestPerProblem.get(sub.problemId) ?? -1;
-      if ((sub.score || 0) > prev) row.bestPerProblem.set(sub.problemId, sub.score || 0);
-      if (sub.status === 'AC') {
-        row.acSubmissions++;
-        row.acProblems.add(sub.problemId);
-        if (!row.lastAcAt || sub.createdAt > row.lastAcAt) row.lastAcAt = sub.createdAt;
+      row.totalSubmissions += sub.total;
+      if (sub.lastActive > row.lastActiveAt) row.lastActiveAt = sub.lastActive;
+      row.bestPerProblem.set(sub.pid, sub.best || 0);
+      if (sub.ac) {
+        row.acSubmissions += sub.ac;
+        row.acProblems.add(sub.pid);
+        if (!row.lastAcAt || sub.lastAc > row.lastAcAt) row.lastAcAt = sub.lastAc;
       }
     }
 
@@ -516,67 +495,12 @@ class Store {
   }
 
   // ==================== Submissions ====================
-  addSubmission(sub) {
-    const recordNum = this.nextRecordId++;
-    const full = {
-      id: `R${recordNum}`,
-      recordNum,
-      createdAt: new Date().toISOString(),
-      ...sub
-    };
-    this.submissions.unshift(full);
-    if (this.submissions.length > 3000) {
-      this.submissions = this.submissions.slice(0, 3000);
-    }
-    writeJsonAtomic(SUBMISSIONS_FILE, this.submissions);
-
-    // If submitted inside an active mock session owned by this user, record best score
-    if (full.mockSessionId) {
-      const sess = this.mockSessions.find((s) => s.id === full.mockSessionId && s.userId === full.userId);
-      if (sess && !sess.finishedAt) {
-        const prev = sess.scores[full.problemId] || { score: 0, status: 'NONE', recordId: null };
-        if (full.score >= prev.score) {
-          sess.scores[full.problemId] = {
-            score: full.score,
-            status: full.status,
-            recordId: full.id,
-            timeMs: full.totalTimeMs
-          };
-        }
-        writeJsonAtomic(MOCK_SESSIONS_FILE, this.mockSessions);
-      }
-    }
-    return full;
-  }
-
   getSubmission(id) {
-    return this.submissions.find((s) => s.id === id) || null;
+    return this.history.get(id);
   }
 
   listSubmissions(filters = {}) {
-    let list = this.submissions;
-    if (filters.userId) {
-      list = list.filter((s) => s.userId === filters.userId);
-    }
-    if (filters.username) {
-      const q = filters.username.trim().toLowerCase();
-      list = list.filter(
-        (s) =>
-          (s.username || '').toLowerCase().includes(q) ||
-          (s.nickname || '').toLowerCase().includes(q)
-      );
-    }
-    if (filters.problemId) {
-      const pid = filters.problemId.trim().toUpperCase();
-      list = list.filter((s) => s.problemId.toUpperCase().includes(pid));
-    }
-    if (filters.status && filters.status !== 'all') {
-      list = list.filter((s) => s.status === filters.status);
-    }
-    if (filters.language && filters.language !== 'all') {
-      list = list.filter((s) => s.language === filters.language);
-    }
-    return list.slice(0, 120).map((s) => ({
+    return this.history.list(filters).map((s) => ({
       id: s.id,
       userId: s.userId || null,
       username: s.username || '游客',
@@ -603,6 +527,7 @@ class Store {
     if (!/^[A-Z][A-Z0-9_-]{1,15}$/.test(id)) {
       throw new Error('题号格式不合法（示例：B2101 或 FSU01）');
     }
+    if (this.problems.has(id)) throw new Error('题号已存在，请通过编辑修改题目');
     const title = String(payload.title || '').trim();
     if (!title) throw new Error('题目名称不能为空');
 
@@ -654,6 +579,7 @@ class Store {
   }
 
   deleteCustomProblem(id) {
+    this.history.guardProblem(id);
     const p = this.problems.get(id);
     if (!p) throw new Error('题目不存在');
     if (!p.isCustom) throw new Error('内置入门题库题目不可删除');
@@ -689,6 +615,7 @@ class Store {
   }
 
   updateProblem(id, payload) {
+    this.history.guardProblem(id);
     const existing = this.problems.get(id);
     if (!existing) throw new Error('题目不存在');
 
@@ -773,7 +700,7 @@ class Store {
 
   listAllMockSessions(limit = 200) {
     const userMap = new Map(this.users.map((u) => [u.id, u]));
-    return this.mockSessions.slice(0, limit).map((s) => {
+    return this.history.sessions(limit).map((s) => {
       const u = userMap.get(s.userId);
       const totalScore = (s.problemIds || []).reduce((acc, pid) => acc + (s.scores?.[pid]?.score || 0), 0);
       return {
@@ -786,11 +713,11 @@ class Store {
   }
 
   adminForceFinishMockSession(sessionId, actor) {
-    const sess = this.mockSessions.find((s) => s.id === sessionId);
+    const sess = this.history.session(sessionId);
     if (!sess) throw new Error('模拟场次不存在');
     if (!sess.finishedAt) {
       sess.finishedAt = new Date().toISOString();
-      writeJsonAtomic(MOCK_SESSIONS_FILE, this.mockSessions);
+      this.history.saveSession(sess);
       this.addAuditLog(actor, '强制结束模拟赛', `${sess.username} - ${sess.examTitle}`);
     }
     return sess;
@@ -798,32 +725,25 @@ class Store {
 
   // ---- Admin Submission Update / Delete ----
   updateSubmissionResult(id, judgeResult) {
-    const sub = this.submissions.find((s) => s.id === id);
-    if (!sub) throw new Error('评测记录不存在');
-    Object.assign(sub, judgeResult, { rejudgedAt: new Date().toISOString() });
-    writeJsonAtomic(SUBMISSIONS_FILE, this.submissions);
-    return sub;
+    return this.history.finish(id, judgeResult, true);
   }
 
   deleteSubmission(id, actor) {
-    const idx = this.submissions.findIndex((s) => s.id === id);
-    if (idx < 0) throw new Error('评测记录不存在');
-    const [removed] = this.submissions.splice(idx, 1);
-    writeJsonAtomic(SUBMISSIONS_FILE, this.submissions);
+    const removed = this.history.remove(id);
     this.addAuditLog(actor, '删除提交记录', `${removed.id} (${removed.username} ${removed.problemId})`);
   }
 
   // ==================== Per-User Mock Sessions ====================
   getUserMockSessions(userId) {
     if (!userId) return [];
-    return this.mockSessions.filter((s) => s.userId === userId).slice(0, 20);
+    return this.history.sessions(20, userId);
   }
 
   startMockSession(examId, user) {
     const exam = this.mockExams.find((m) => m.id === examId);
     if (!exam) throw new Error('模拟卷不存在');
     const session = {
-      id: `M${Date.now()}${crypto.randomBytes(2).toString('hex')}`,
+      id: `M${Date.now()}${crypto.randomBytes(8).toString('hex')}`,
       userId: user.id,
       username: user.username,
       examId: exam.id,
@@ -834,28 +754,23 @@ class Store {
       problemIds: exam.problemIds,
       scores: {}
     };
-    this.mockSessions.unshift(session);
-    if (this.mockSessions.length > 500) this.mockSessions = this.mockSessions.slice(0, 500);
-    writeJsonAtomic(MOCK_SESSIONS_FILE, this.mockSessions);
+    this.history.saveSession(session);
     return session;
   }
 
   finishMockSession(sessionId, userId) {
-    const sess = this.mockSessions.find((s) => s.id === sessionId && s.userId === userId);
-    if (!sess) throw new Error('模拟场次不存在或无权操作');
+    const sess = this.history.session(sessionId);
+    if (!sess || sess.userId !== userId) throw new Error('模拟场次不存在或无权操作');
     if (!sess.finishedAt) {
       sess.finishedAt = new Date().toISOString();
-      writeJsonAtomic(MOCK_SESSIONS_FILE, this.mockSessions);
+      this.history.saveSession(sess);
     }
     return sess;
   }
 
   resetUserProgress(userId) {
     if (!userId) return;
-    this.submissions = this.submissions.filter((s) => s.userId !== userId);
-    this.mockSessions = this.mockSessions.filter((s) => s.userId !== userId);
-    writeJsonAtomic(SUBMISSIONS_FILE, this.submissions);
-    writeJsonAtomic(MOCK_SESSIONS_FILE, this.mockSessions);
+    this.history.reset(userId);
   }
 }
 

@@ -457,7 +457,7 @@ async function runCustomCode({ language, code, stdin = '', enableO2 = false, tim
   }
 }
 
-async function judgeSubmission({ problem, testdataDir, language, code, enableO2 = false }) {
+async function judgeSubmission({ problem, testdataDir, language, code, enableO2 = false, onProgress }) {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fsu-oj-judge-'));
   try {
     const compiled = await compileCode(language, code, workDir, enableO2);
@@ -491,6 +491,7 @@ async function judgeSubmission({ problem, testdataDir, language, code, enableO2 
     let consecutiveTle = 0;
 
     for (const cid of caseIds) {
+      onProgress?.(cases.length, caseIds.length);
       const inPath = path.join(testdataDir, `${cid}.in`);
       const outPath = path.join(testdataDir, `${cid}.out`);
       const expected = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : '';

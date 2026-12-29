@@ -26,42 +26,8 @@ const MIME_TYPES = {
 };
 
 // ==================== Bounded Concurrent Judge Pool ====================
-function createWorkerPool(maxConcurrent) {
-  let active = 0;
-  const queue = [];
-
-  const pump = () => {
-    while (active < maxConcurrent && queue.length > 0) {
-      const job = queue.shift();
-      active++;
-      Promise.resolve()
-        .then(job.fn)
-        .then(job.resolve, job.reject)
-        .finally(() => {
-          active--;
-          pump();
-        });
-    }
-  };
-
-  return {
-    run(fn) {
-      return new Promise((resolve, reject) => {
-        if (queue.length >= 60) {
-          reject(new Error('当前评测队列较满，请几秒后再提交'));
-          return;
-        }
-        queue.push({ fn, resolve, reject });
-        pump();
-      });
-    },
-    stats() {
-      return { maxConcurrent, active, queued: queue.length };
-    }
-  };
-}
-
-const judgePool = createWorkerPool(JUDGE_CONCURRENCY);
+const createWorkerPool = require('./pool');
+const judgePool = createWorkerPool(JUDGE_CONCURRENCY, store, judgeSubmission);
 
 // ==================== Rate Limiting ====================
 const rateBuckets = new Map();
@@ -264,7 +230,7 @@ const server = http.createServer(async (req, res) => {
         }
         try {
           const body = await readJsonBody(req);
-          const { user, token } = store.loginUser(body);
+          const { user, token } = await store.loginUser(body);
           return sendJson(res, 200, { user, token }, req, { 'Set-Cookie': makeAuthCookie(token) });
         } catch (err) {
           return sendJson(res, 400, { error: err.message || '登录失败' }, req);
@@ -291,7 +257,7 @@ const server = http.createServer(async (req, res) => {
           return { ...l, solvedCount: solved, totalCount: l.problemIds.length };
         });
 
-        const problemsList = store.listProblems({}, uid);
+        const problemsList = store.listProblems({}, uid, globalStats, userStats);
         const settings = store.getSettings();
         const hideSolutions = !settings.allowSolutions && currentUser?.role !== 'admin';
         const fullMap = {};
@@ -325,7 +291,7 @@ const server = http.createServer(async (req, res) => {
             totalProblems: store.problems.size,
             solvedCount,
             triedCount,
-            totalSubmissions: store.submissions.length,
+            totalSubmissions: store.history.count(),
             judgePool: judgePool.stats(),
             languages: LANGUAGES,
             tags: store.getAllTags(),
@@ -452,7 +418,7 @@ const server = http.createServer(async (req, res) => {
         const language = String(body.language || 'cpp17');
         const code = String(body.code || '');
         const enableO2 = Boolean(body.enableO2);
-        const mockSessionId = body.mockSessionId || null;
+        const mockSessionId = body.mockSessionId ? String(body.mockSessionId) : null;
 
         const problem = store.getProblem(pid);
         if (!problem) return sendJson(res, 404, { error: '题目不存在' }, req);
@@ -464,12 +430,7 @@ const server = http.createServer(async (req, res) => {
         if (!lang) return sendJson(res, 400, { error: '不支持的编程语言' }, req);
         if (!lang.available) return sendJson(res, 400, { error: `${lang.name} 未安装：${lang.version}` }, req);
 
-        const tdDir = store.getProblemTestdataDir(pid);
-        const judgeResult = await judgePool.run(() =>
-          judgeSubmission({ problem, testdataDir: tdDir, language, code, enableO2 })
-        );
-
-        const record = store.addSubmission({
+        const { id, task } = judgePool.submit({
           userId: currentUser.id,
           username: currentUser.username,
           nickname: currentUser.nickname,
@@ -480,10 +441,21 @@ const server = http.createServer(async (req, res) => {
           enableO2: lang.supportsO2 ? enableO2 : false,
           code,
           codeLength: Buffer.byteLength(code, 'utf8'),
-          mockSessionId,
-          ...judgeResult
+          mockSessionId
         });
-        return sendJson(res, 200, { submission: record }, req);
+        if (searchParams.get('async') === '1') {
+          return sendJson(res, 202, { recordId: id, ...judgePool.progress(id) }, req,
+            { Location: '/api/submissions/' + id });
+        }
+        // Existing clients still receive the final verdict.
+        return sendJson(res, 200, { submission: await task }, req);
+      }
+
+      const progress = /^\/api\/submissions\/(R[0-9]+)\/status$/.exec(pathname);
+      if (req.method === 'GET' && progress) {
+        const info = judgePool.progress(progress[1]);
+        if (!info) return sendJson(res, 404, { error: '评测记录不存在' }, req);
+        return sendJson(res, 200, { recordId: progress[1], ...info }, req);
       }
 
       // ---- Submissions List & Detail (with source code privacy) ----
@@ -503,6 +475,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && subMatch) {
         const sub = store.getSubmission(subMatch[1]);
         if (!sub) return sendJson(res, 404, { error: '评测记录不存在' }, req);
+        if (sub.status === 'QUEUED') Object.assign(sub, judgePool.progress(sub.id));
         const allowOthers = store.getSettings().allowViewOthersCode;
         const canViewCode = Boolean(
           allowOthers || (currentUser && (currentUser.id === sub.userId || currentUser.role === 'admin'))
@@ -542,12 +515,15 @@ const server = http.createServer(async (req, res) => {
 
     serveStatic(res, pathname, req);
   } catch (err) {
+    if (err.statusCode === 429) return sendJson(res, 429, { error: err.message }, req, { 'Retry-After': '3' });
+    if (err.statusCode === 409) return sendJson(res, 409, { error: err.message }, req);
     console.error('[Server Error]', err);
-    sendJson(res, 500, { error: err.message || '服务器内部错误' }, req);
+    sendJson(res, 500, { error: err.code?.startsWith('ERR_SQLITE') ? '数据写入失败，请联系管理员' : err.message || '服务器内部错误' }, req);
   }
 });
 
 server.listen(PORT, HOST, () => {
+  judgePool.recover();
   console.log(`FSU Multi-User OJ Server running at http://${HOST}:${PORT}`);
   console.log(`Loaded ${store.problems.size} problems (B2001-B2100), judge concurrency=${JUDGE_CONCURRENCY}.`);
   console.log(

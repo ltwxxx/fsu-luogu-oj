@@ -117,23 +117,6 @@ scp -o ProxyJump=ubuntu@42.193.187.46 -P 8092 public/* haoxiongdi@127.0.0.1:~/fs
 ssh -J ubuntu@42.193.187.46 -p 8092 haoxiongdi@127.0.0.1 '~/fsu-luogu-oj/scripts/start_3090.sh'
 ```
 
-#### 临时发布记录（2026-12-29，提交 `e500ed3`）
-
-3090 的 SSH 端口拒绝连接，源站仍运行旧版。广州机的 **OJ 专用容器 `oj-web`** 暂时过滤旧版页面和题库接口中的第三方名称与题目外链。公网已验收，不能据此判断 3090 已更新。题库来源信息仍保留在磁盘上，无需重新生成题库。
-
-1. SSH 恢复后，按上文 4.1 同步新版 `public/`、`server/index.js`、`server/store.js` 到 3090 并重启 OJ。无需改动 `data/`。在 3090 直接检查 `http://127.0.0.1:7860/`、`/app.js`、`/styles.css`、`/api/bootstrap?full=1` 和 `/api/problems/B2001`，确认新标题生效，且不再返回旧名称和外链。
-2. 确认源站已更新后，在广州机的 `/home/ubuntu/programs/oj/` 核对下列两个文件的 SHA-256。若后续改过 `conf/web.conf`，保留后续配置，只移除临时过滤规则。若摘要均匹配，可用备份原位恢复绑定挂载的文件，只重载 `oj-web`。
-
-```bash
-cd /home/ubuntu/programs/oj &&
-echo '0fb43646c9f6ead16420c690d60a93b89ada7de1464bf43881bc714573c2b7b1  conf/web.conf' | sha256sum -c - &&
-echo '7d702148c7b581754b25d29fc168e28a5714c9bc824cc0bbb6378802172cb23d  backups/web.pre-e500ed3.conf' | sha256sum -c - &&
-cat backups/web.pre-e500ed3.conf > conf/web.conf &&
-docker exec oj-web nginx -t && docker exec oj-web nginx -s reload
-```
-
-3. 重做 4.2 的公网验收，检查浏览器标题、题库、题单、分屏和在线 IDE，再移除此临时记录。
-
 ### 4.2 故障排查与线上验收
 ```bash
 # 检查 3090 本地服务与隧道守护进程（经广州跳板直连）

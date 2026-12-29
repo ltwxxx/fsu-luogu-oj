@@ -26,6 +26,7 @@
   };
 
   const viewRoot = document.getElementById('view-root');
+  const adminModule = document.currentScript.dataset.adminSrc;
   const toastContainer = document.getElementById('toast-container');
 
   // ==================== Utilities ====================
@@ -585,16 +586,16 @@
   }
 
   // ==================== Bootstrap & Global UI ====================
-  async function refreshBootstrap(includeFull = false) {
-    const needFull = includeFull || state.problemCache.size === 0;
-    state.bootstrap = await api(`/api/bootstrap${needFull ? '?full=1' : ''}`);
-    const b = state.bootstrap;
-    if (b.problemDetails) {
-      for (const [pid, detail] of Object.entries(b.problemDetails)) {
-        state.problemCache.set(pid, detail);
-      }
-      delete b.problemDetails;
+  async function refreshBootstrap(resetProblems = false) {
+    // The list is enough for search and filtering. Load statements only when opened.
+    const b = await api('/api/bootstrap');
+    const previous = state.bootstrap;
+    if (resetProblems || previous?.currentUser?.id !== b.currentUser?.id ||
+        previous?.currentUser?.role !== b.currentUser?.role ||
+        previous?.settings?.allowSolutions !== b.settings?.allowSolutions) {
+      state.problemCache = new Map();
     }
+    state.bootstrap = b;
     document.getElementById('topbar-progress').textContent = b.currentUser
       ? `已 AC ${b.solvedCount} / ${b.totalProblems}`
       : `未登录 · 共 ${b.totalProblems} 题`;
@@ -767,7 +768,7 @@
       await renderRanklist();
     } else if (section === 'admin' || section === 'manage') {
       setActiveNav('admin');
-      renderAdminView();
+      await renderAdminView();
     } else {
       setActiveNav('problems');
       await renderProblemsList();
@@ -1037,13 +1038,18 @@
 
   // ==================== View 2: Problem Detail & Coding ====================
   async function renderProblemDetail(pid) {
-    let p = state.problemCache.get(pid);
+    const version = pageVersion;
+    const cache = state.problemCache;
+    let p = cache.get(pid);
     if (!p) {
+      viewRoot.innerHTML = '<div class="lg-container"><div class="lg-card" role="status">正在加载题目…</div></div>';
       try {
         const data = await api(`/api/problems/${encodeURIComponent(pid)}`);
+        if (version !== pageVersion || cache !== state.problemCache) return;
         p = data.problem;
-        state.problemCache.set(pid, p);
+        cache.set(pid, p);
       } catch (err) {
+        if (version !== pageVersion || cache !== state.problemCache) return;
         viewRoot.innerHTML = `<div class="lg-container" style="margin-top:32px;"><div class="lg-card"><h2>${escHtml(err.message)}</h2><a class="btn btn-primary" href="#/problems">返回题库</a></div></div>`;
         return;
       }
@@ -2454,7 +2460,17 @@
   }
 
   // ==================== View 8: Admin Dashboard ====================
-  function renderAdminView() {
+  async function renderAdminView() {
+    const version = pageVersion;
+    if (!window.renderAdminDashboard) {
+      viewRoot.innerHTML = '<div class="lg-container"><div class="lg-card" role="status">正在加载管理后台…</div></div>';
+      try {
+        await import(adminModule);
+      } catch (error) {
+        console.error('无法加载管理后台', error);
+      }
+      if (version !== pageVersion) return;
+    }
     if (typeof window.renderAdminDashboard === 'function') {
       window.renderAdminDashboard({
         viewRoot,
